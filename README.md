@@ -1,0 +1,105 @@
+# MCbutxaca 📡
+
+Client web lleuger per a nodes **MeshCore** (companion) per Bluetooth: canals, missatges directes, repetidors, sales, consola d'administració remota, trace i ruta al mapa.
+
+*Cliente web ligero para nodos **MeshCore** (companion) por Bluetooth: canales, mensajes directos, repetidores, salas, consola de administración remota, trace y ruta en el mapa.*
+
+---
+
+## 🇦🇩 Català
+
+### Què cal
+- Un node MeshCore amb firmware **companion BLE** (p. ex. Heltec V3).
+- **Chrome** o **Edge** (Firefox i Safari no tenen Web Bluetooth).
+- El Web Bluetooth només funciona des de `https://` o des de **`localhost`**. Per això el MCbutxaca s'obre amb un petit servidor local.
+
+### Instal·lació al PC (Windows)
+1. Instal·la **Python 3** des de python.org (marca "Add Python to PATH").
+2. Descomprimeix el zip. Queda una carpeta `MCbutxaca`.
+3. Fes doble clic a **`MCbutxaca.bat`**. S'obre el navegador a `http://localhost:8000/`.
+   - No tanquis la finestra negra mentre facis servir l'app: és el servidor.
+4. Toca **Connecta**, tria el teu node a la llista i accepta.
+5. (Opcional) Al Chrome: menú ⋮ → **Instal·la MCbutxaca**, per tenir-lo com una app amb icona.
+
+Linux / Mac: dins la carpeta, executa `python3 -m http.server 8000 --bind 127.0.0.1` i obre `http://localhost:8000/`.
+
+### Instal·lació a Android
+1. Copia la carpeta `MCbutxaca` al mòbil, a **`Download/MCbutxaca`** (cable USB, FTP…). Ha d'incloure la subcarpeta `leaflet`.
+2. Instal·la l'app **Simple HTTP Server** (`jp.ubi.common.http.server`) de la Play Store.
+3. A la seva configuració:
+   - Carpeta: `Download/MCbutxaca`, marcada com a **arrel** (★).
+   - Xarxa: **Solo localhost**.
+   - Publicació: **index.html activat**, descàrrega ZIP desactivada.
+   - **Iniciar en obrir l'app** activat. Port: 8080.
+4. Engega el servidor i obre al Chrome **`http://localhost:8080/`**.
+5. Menú ⋮ → **Afegeix a la pantalla d'inici / Instal·la l'app**.
+6. La icona només funciona si el servidor està engegat.
+
+**Mòbils Xiaomi (HyperOS):**
+- Seguretat → Permisos → Altres permisos → Chrome: activa **Accessos directes a la pantalla d'inici**.
+- Al Simple HTTP Server: **Inici automàtic** activat i **bateria sense restriccions**.
+- A les apps recents, mantén premuda la targeta del servidor i posa-li el **cadenat 🔒**.
+
+### Coses a saber
+- El node només accepta **una connexió Bluetooth alhora**. Tanca l'app oficial o desconnecta el PC abans de connectar el mòbil.
+- L'historial es desa **al navegador de cada dispositiu**. No esborris les dades del lloc sense fer abans **Node → 💾 Exporta la configuració**.
+- **📂 Importa** *afegeix* els missatges als que ja tens, sense duplicats. No esborra res. Serveix per passar l'historial del PC al mòbil i a l'inrevés.
+- Si es perd la connexió, el MCbutxaca intenta reconnectar sol.
+
+---
+
+## 🇪🇸 Castellano
+
+### Qué hace falta
+- Un nodo MeshCore con firmware **companion BLE** (p. ej. Heltec V3).
+- **Chrome** o **Edge** (Firefox y Safari no tienen Web Bluetooth).
+- El Web Bluetooth solo funciona desde `https://` o desde **`localhost`**. Por eso MCbutxaca se abre con un pequeño servidor local.
+
+### Instalación en PC (Windows)
+1. Instala **Python 3** desde python.org (marca "Add Python to PATH").
+2. Descomprime el zip. Queda una carpeta `MCbutxaca`.
+3. Haz doble clic en **`MCbutxaca.bat`**. Se abre el navegador en `http://localhost:8000/`.
+   - No cierres la ventana negra mientras uses la app: es el servidor.
+4. Pulsa **Connecta**, elige tu nodo en la lista y acepta.
+5. (Opcional) En Chrome: menú ⋮ → **Instalar MCbutxaca**, para tenerlo como una app con icono.
+
+Linux / Mac: dentro de la carpeta, ejecuta `python3 -m http.server 8000 --bind 127.0.0.1` y abre `http://localhost:8000/`.
+
+### Instalación en Android
+1. Copia la carpeta `MCbutxaca` al móvil, en **`Download/MCbutxaca`** (cable USB, FTP…). Debe incluir la subcarpeta `leaflet`.
+2. Instala la app **Simple HTTP Server** (`jp.ubi.common.http.server`) de la Play Store.
+3. En su configuración:
+   - Carpeta: `Download/MCbutxaca`, marcada como **raíz** (★).
+   - Red: **Solo localhost**.
+   - Publicación: **index.html activado**, descarga ZIP desactivada.
+   - **Iniciar al abrir la app** activado. Puerto: 8080.
+4. Arranca el servidor y abre en Chrome **`http://localhost:8080/`**.
+5. Menú ⋮ → **Añadir a pantalla de inicio / Instalar aplicación**.
+6. El icono solo funciona si el servidor está arrancado.
+
+**Móviles Xiaomi (HyperOS):**
+- Seguridad → Permisos → Otros permisos → Chrome: activa **Accesos directos de la pantalla de inicio**.
+- En Simple HTTP Server: **Inicio automático** activado y **batería sin restricciones**.
+- En apps recientes, mantén pulsada la tarjeta del servidor y ponle el **candado 🔒**.
+
+### Cosas a saber
+- El nodo solo acepta **una conexión Bluetooth a la vez**. Cierra la app oficial o desconecta el PC antes de conectar el móvil.
+- El historial se guarda **en el navegador de cada dispositivo**. No borres los datos del sitio sin hacer antes **Node → 💾 Exporta la configuració**.
+- **📂 Importa** *añade* los mensajes a los que ya tienes, sin duplicados. No borra nada. Sirve para pasar el historial del PC al móvil y viceversa.
+- Si se pierde la conexión, MCbutxaca intenta reconectar solo.
+
+---
+
+## 📬 Contacte · Contacto
+
+**Autor:** B61
+- WhatsApp: **@Josep1958**
+- MeshCore: DM a **📻 B61M VdP (BCN) 📡** o al canal **#radioferits**
+
+🐛 **Suggeriments i errors detectats seran molt ben rebuts!** Explica què feies, què esperaves i què ha passat (i la versió, que surt a dalt de l'app).
+
+🐛 *¡Las sugerencias y los errores detectados serán muy bien recibidos! Explica qué hacías, qué esperabas y qué ha pasado (y la versión, que aparece arriba en la app).*
+
+> "Given enough eyeballs, all bugs are shallow." — la llei de Linus 🐧
+
+**Llicència / Licencia:** MIT (vegeu / ver `LICENSE`). Llibreries de tercers / librerías de terceros: `THIRD-PARTY-NOTICES.txt`.
