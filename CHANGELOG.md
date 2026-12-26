@@ -2,6 +2,12 @@
 
 Totes les versions són de desembre del 2026.
 
+## v2.13
+- **📍 Ubicació**: distància en línia recta i **direcció** (graus i rumb: 47° NE) des d'on ets, amb brúixola. Fa servir la posició del teu node o, si no en té, el **GPS del dispositiu**. Botons per obrir Google Maps i Google Earth (amb consell per veure el perfil del terreny).
+
+## v2.12
+- Consola del repetidor: botó **📋 Paràmetres**, que demana d'una tirada nom, ràdio, potència, retards, `flood.max`, `loop.detect`, repetició, intervals d'advert i posició.
+
 ## v2.11
 - Mode expert: un sol botó `flood.max 14`, el valor acordat a la xarxa. Per posar-ne un altre, la consola mostra la comanda per escriure-la a mà.
 

@@ -7,7 +7,7 @@ import Packet from "@liamcottle/meshcore.js/src/packet.js";
 import { ecb } from "@noble/ciphers/aes";
 import { sha256 } from "@noble/hashes/sha256";
 
-const VERSION = "2.11";
+const VERSION = "2.13";
 const $ = (id) => document.getElementById(id);
 const hex = (b, n) => Array.from(b.slice(0, n ?? b.length)).map((x) => x.toString(16).padStart(2, "0")).join("");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -23,7 +23,8 @@ const S = {
   pins: load("mcb_pins", []),          // canals (chn:nom) i directes (dm:hex) fixats a dalt
   favs: load("mcb_favs", []),          // hash 2 bytes dels repetidors preferits
   traces: {},                          // hash -> resultat
-  routeSnr: {},                        // dm hex6 -> snr per salt del darrer trace de ruta
+  routeSnr: {},
+  geo: null,                           // darrera posicio GPS del dispositiu
   pendingAcks: {},                     // ackCrc -> objecte missatge
   draining: false, manualDisc: false,
   echoes: [],                          // missatges de canal enviats esperant repeticions
@@ -197,13 +198,62 @@ function kmBetween(a, b) {
   const x = Math.sin(dLa / 2) ** 2 + Math.cos(a.la * r) * Math.cos(b.la * r) * Math.sin(dLo / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(x));
 }
+function bearing(a, b) {
+  const r = Math.PI / 180, y = Math.sin((b.lo - a.lo) * r) * Math.cos(b.la * r);
+  const x = Math.cos(a.la * r) * Math.sin(b.la * r) - Math.sin(a.la * r) * Math.cos(b.la * r) * Math.cos((b.lo - a.lo) * r);
+  return (Math.atan2(y, x) / r + 360) % 360;
+}
+const RUMBS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSO", "SO", "OSO", "O", "ONO", "NO", "NNO"];
+const rumb = (deg) => RUMBS[Math.round(deg / 22.5) % 16];
+const kmTxt = (d) => d < 1 ? `${Math.round(d * 1000)} m` : `${d.toFixed(d < 10 ? 1 : 0)} km`;
+function myOrigin() {   // posicio del node; si no en te, la del GPS del dispositiu (si ja l'hem obtinguda fa < 10 min)
+  const n = locOf(S.self); if (n) return { ...n, src: "node" };
+  if (S.geo && Date.now() - S.geo.t < 600000) return { ...S.geo, src: "GPS" };
+  return null;
+}
+function getGeo() {
+  return new Promise((ok) => {
+    if (!navigator.geolocation) return ok(null);
+    navigator.geolocation.getCurrentPosition((g) => { S.geo = { la: g.coords.latitude, lo: g.coords.longitude, acc: g.coords.accuracy, t: Date.now() }; ok(S.geo); },
+      () => ok(null), { enableHighAccuracy: true, timeout: 15000, maximumAge: 300000 });
+  });
+}
 function locItem(c) {
   const p = locOf(c);
   if (!p) return { t: "📍 No comparteix ubicació", dis: true };
-  const me = locOf(S.self), d = me ? kmBetween(me, p) : null;
-  const dtxt = d == null ? "" : d < 1 ? ` · ${Math.round(d * 1000)} m` : ` · ${d.toFixed(d < 10 ? 1 : 0)} km`;
-  return { t: `📍 Ubicació${dtxt} <small class="dim">${p.la.toFixed(4)}, ${p.lo.toFixed(4)}</small>`,
-    f: () => window.open(`https://www.google.com/maps/search/?api=1&query=${p.la},${p.lo}`, "_blank") };
+  const o = myOrigin();
+  const extra = o ? ` · ${kmTxt(kmBetween(o, p))} · ${Math.round(bearing(o, p))}° ${rumb(bearing(o, p))}` : "";
+  return { t: `📍 Ubicació${extra}`, f: () => locModal(c) };
+}
+async function locModal(c) {
+  const p = locOf(c); if (!p) return;
+  const box = modal("📍 " + c.advName, `<div id="locbody"><p class="dim">Calculant…</p></div>`);
+  let o = myOrigin();
+  if (!o) { await getGeo(); o = myOrigin(); }
+  if (!box.isConnected) return;
+  const gm = `https://www.google.com/maps/search/?api=1&query=${p.la},${p.lo}`;
+  const ge = `https://earth.google.com/web/@${p.la},${p.lo},400a,6000d,35y,0h,45t,0r`;
+  let html = `<div class="kv"><span>Coordenades</span><b><code>${p.la.toFixed(5)}, ${p.lo.toFixed(5)}</code></b></div>`;
+  if (o) {
+    const d = kmBetween(o, p), b = bearing(o, p);
+    html = `<div style="display:flex;align-items:center;gap:16px;margin:6px 0 12px">
+        <svg width="84" height="84" viewBox="-50 -50 100 100" aria-label="Direcció ${Math.round(b)} graus">
+          <circle r="46" fill="none" stroke="currentColor" stroke-opacity=".35" stroke-width="2"/>
+          <text y="-32" text-anchor="middle" font-size="14" fill="currentColor" opacity=".7">N</text>
+          <g transform="rotate(${b.toFixed(1)})"><path d="M0,-38 L9,8 L0,2 L-9,8 Z" fill="#8ab4f8"/><circle r="4" fill="#8ab4f8"/></g>
+        </svg>
+        <div><div style="font-size:1.6em;font-weight:600">${kmTxt(d)}</div>
+          <div style="font-size:1.25em">${Math.round(b)}° <b>${rumb(b)}</b></div>
+          <small class="dim">${o.src === "node" ? "des de la posició del teu node" : "des del GPS d'aquest dispositiu" + (o.acc ? ` (±${Math.round(o.acc)} m)` : "")}</small></div></div>` + html;
+  } else {
+    html = `<p class="dim">No sé on ets: el teu node no té posició i el dispositiu no ha donat la ubicació. Posa coordenades al node (app oficial) o dona permís d'ubicació al navegador.</p>` + html;
+  }
+  html += `<div class="btns"><button id="lgm">🗺 Google Maps</button><button id="lge">🌍 Google Earth</button>${contactPath(c) ? '<button id="lrt">🛰 Ruta al mapa</button>' : ""}</div>
+    <p class="dim small">Per veure si hi ha muntanyes pel mig: al Google Earth, eina de regla → línia entre els dos punts → "Perfil d'elevació".</p>`;
+  box.querySelector("#locbody").innerHTML = html;
+  box.querySelector("#lgm").onclick = () => window.open(gm, "_blank");
+  box.querySelector("#lge").onclick = () => window.open(ge, "_blank");
+  box.querySelector("#lrt")?.addEventListener("click", () => routeMap(c));
 }
 function menuContact(e, c) { showMenu(e.clientX, e.clientY, contactItems(c)); }
 function contactItems(c, inConv) {
@@ -451,7 +501,7 @@ function openConsole(c) {
     return;
   }
   const isRep = c.type === C.AdvType.Repeater, expert = load("mcb_expert", false);
-  const QB = isRep ? [["📏 Límits", "get flood.max|get loop.detect|help mc.ping"], ["ℹ️ Info", "zc.info"], ["📊 Stats", "zc.stats"], ["📡 MT stats", "mt.stats"], ["👥 Veïns", "mc.neighbors"], ["🕐 Rellotge", "clock"], ["📣 Advert", "advert"], ["❓ help", "help"], ["help mc", "help mc"], ["help mt", "help mt"], ["help zc", "help zc"]]
+  const QB = isRep ? [["📏 Límits", "get flood.max|get loop.detect|help mc.ping"], ["📋 Paràmetres", "get name|get radio|get tx|get af|get txdelay|get direct.txdelay|get rxdelay|get flood.max|get loop.detect|get repeat|get advert.interval|get flood.advert.interval|get lat|get lon"], ["ℹ️ Info", "zc.info"], ["📊 Stats", "zc.stats"], ["📡 MT stats", "mt.stats"], ["👥 Veïns", "mc.neighbors"], ["🕐 Rellotge", "clock"], ["📣 Advert", "advert"], ["❓ help", "help"], ["help mc", "help mc"], ["help mt", "help mt"], ["help zc", "help zc"]]
                    : [["🕐 Rellotge", "clock"], ["❓ help", "help"]];
   const ph = "/ping" + hex(c.publicKey, 2);
   const XB = isRep ? [["flood.max 14", "set flood.max 14"],
@@ -477,7 +527,7 @@ function openConsole(c) {
       consPaint();
     } catch (x) { consLine(k, "err", "Error enviant la comanda"); }
   };
-  const sendSeq = (seq) => seq.split("|").forEach((cmd, i) => setTimeout(() => send(cmd), i * 3000));
+  const sendSeq = (seq) => { const l = seq.split("|"); l.forEach((cmd, i) => setTimeout(() => send(cmd), i * (l.length > 4 ? 2500 : 3000))); };
   box.querySelectorAll("[data-cmd]").forEach((b) => (b.onclick = () => { sendSeq(b.dataset.cmd); inp.focus(); }));
   box.querySelectorAll("[data-xcmd]").forEach((b) => (b.onclick = () => {
     if (!confirm("Mode expert: enviar «" + b.dataset.xcmd + "» a " + c.advName + "?")) return;
