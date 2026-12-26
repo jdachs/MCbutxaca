@@ -2,6 +2,9 @@
 
 Totes les versions són de desembre del 2026.
 
+## v2.14
+- El comptador de caràcters mostra el **límit real en bytes**: als canals és 160 menys el nom del teu node (per exemple, 129 amb un nom de 24 bytes). Els accents compten 2 i els emojis 4. Si el missatge és massa llarg, no s'envia i t'avisa, en lloc de sortir i no repetir-se.
+
 ## v2.13
 - **📍 Ubicació**: distància en línia recta i **direcció** (graus i rumb: 47° NE) des d'on ets, amb brúixola. Fa servir la posició del teu node o, si no en té, el **GPS del dispositiu**. Botons per obrir Google Maps i Google Earth (amb consell per veure el perfil del terreny).
 

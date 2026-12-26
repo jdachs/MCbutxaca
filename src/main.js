@@ -7,7 +7,7 @@ import Packet from "@liamcottle/meshcore.js/src/packet.js";
 import { ecb } from "@noble/ciphers/aes";
 import { sha256 } from "@noble/hashes/sha256";
 
-const VERSION = "2.13";
+const VERSION = "2.14";
 const $ = (id) => document.getElementById(id);
 const hex = (b, n) => Array.from(b.slice(0, n ?? b.length)).map((x) => x.toString(16).padStart(2, "0")).join("");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -760,6 +760,7 @@ function watchEcho(m, chIdx, text) {
 async function sendMsg() {
   const inp = $("msgin"), text = inp.value.trim();
   if (!text || !S.connected || !S.open) return;
+  if (utf8len(text) > maxBytes()) { toast(`Massa llarg: ${utf8len(text)} de ${maxBytes()} bytes. Escurça'l o parteix-lo en dos.`, true); return; }
   inp.value = ""; updCount();
   const key = keyOf(S.open), myName = S.self?.name || "Jo";
   let m = null;   // referencia a l'objecte: els index canvien quan entren missatges o es retalla l'historial
@@ -842,6 +843,7 @@ function onTraceFrame(f) {
 function go(view, open) {
   S.view = view; if (open) S.open = open;
   if (view === "conv" && S.open) { S.unread[keyOf(S.open)] = 0; persist(); }
+  if (view === "conv") setTimeout(updCount, 0);
   render();
   if (view === "conv") { const mm = $("main"); mm.scrollTop = mm.scrollHeight; setTimeout(() => { mm.scrollTop = mm.scrollHeight; $("msgin")?.focus(); }, 30); }
   else { S._jumpTop = true; render(); $("main").scrollTop = 0; }
@@ -1020,9 +1022,17 @@ function render() {
 }
 
 function keepScroll() {}
+// Limit real: el text xifrat d'un missatge cap en 160 bytes (10 blocs AES), incloent 5 bytes de capçalera.
+// Als canals, a més, hi va "NomDelNode: " davant del text. Comptem BYTES (accents = 2, emojis = 4).
+const utf8len = (t) => new TextEncoder().encode(t || "").length;
+function maxBytes() {
+  if (S.open?.kind === "ch") return Math.max(20, 160 - 5 - utf8len(S.self?.name || "") - 2);
+  return 155;
+}
 function updCount() {
-  const n = new TextEncoder().encode($("msgin").value).length;
-  $("count").textContent = n + "/133"; $("count").className = n > 133 ? "bad" : "";
+  const n = utf8len($("msgin").value), mx = maxBytes();
+  $("count").textContent = n + "/" + mx; $("count").className = n > mx ? "bad" : "";
+  $("count").title = S.open?.kind === "ch" ? `Màxim ${mx} bytes: 160 menys el teu nom (${utf8len(S.self?.name || "")} bytes). Accents = 2, emojis = 4.` : "Màxim 155 bytes. Accents = 2, emojis = 4.";
 }
 
 // ---------------------------------------------------------------- inici

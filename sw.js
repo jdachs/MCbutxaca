@@ -1,5 +1,5 @@
-// MCbutxaca v2.13 service worker: primer xarxa, si no hi ha xarxa tira de la memoria cau
-const CACHE = "mcbutxaca-v2.13";
+// MCbutxaca v2.14 service worker: primer xarxa, si no hi ha xarxa tira de la memoria cau
+const CACHE = "mcbutxaca-v2.14";
 const FILES = ["./", "index.html", "app.js", "manifest.json", "icon-192.png", "icon-512.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener("activate", (e) => {
