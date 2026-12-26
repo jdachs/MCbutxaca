@@ -7,7 +7,7 @@ import Packet from "@liamcottle/meshcore.js/src/packet.js";
 import { ecb } from "@noble/ciphers/aes";
 import { sha256 } from "@noble/hashes/sha256";
 
-const VERSION = "2.14";
+const VERSION = "2.15";
 const $ = (id) => document.getElementById(id);
 const hex = (b, n) => Array.from(b.slice(0, n ?? b.length)).map((x) => x.toString(16).padStart(2, "0")).join("");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -89,8 +89,9 @@ function distKm(lat1, lon1, lat2, lon2) {
 
 // ---------------------------------------------------------------- menu contextual i finestra
 function closeMenu() { $("ctx").hidden = true; }
+let ctxOpenedAt = 0;
 function showMenu(x, y, items) {
-  const el = $("ctx");
+  const el = $("ctx"); ctxOpenedAt = Date.now();
   el.innerHTML = items.map((it, i) => it === "-" ? "<hr>" : `<button data-i="${i}" ${it.dis ? "disabled" : ""} class="${it.warn ? "warn" : ""}">${it.t}</button>`).join("");
   el.hidden = false;
   const w = el.offsetWidth, h = el.offsetHeight;
@@ -958,7 +959,7 @@ function render() {
       .map((o) => ({ ...o, fav: S.favs.includes(o.h) || offFav(o.c) }))
       .sort((a, b) => (b.fav - a.fav) || (b.c.lastAdvert - a.c.lastAdvert));
     m.innerHTML = `<div class="stick"><h2>Repetidors</h2><input id="qr" class="search" placeholder="Cerca repetidor… (F3)" value="${esc(f)}"></div>
-      <p class="dim small">⭐ = preferit (surt a dalt). Trace: com et sent ell → com el sents tu. Límit SF7 ≈ −7,5 dB.</p>` +
+      <p class="dim small">Toca un repetidor per obrir el seu menú (consola, info, ubicació, ruta). ⭐ = preferit (surt a dalt). Trace: com et sent ell → com el sents tu. Límit SF7 ≈ −7,5 dB.</p>` +
       reps.slice(0, 150).map(({ c, h, fav }) => {
         const t = S.traces[h];
         const res = !t ? "" : t.busy ? `<span class="dim">esperant…</span>` :
@@ -969,7 +970,11 @@ function render() {
       }).join("");
     const q = $("qr"); q.oninput = () => { const pos = q.selectionStart; render(); const n = $("qr"); n.focus(); n.setSelectionRange(pos, pos); };
     m.querySelectorAll("[data-tr]").forEach((b) => (b.onclick = () => trace(b.dataset.tr)));
-    m.querySelectorAll(".rep").forEach((r) => (r.oncontextmenu = (e) => { e.preventDefault(); const h = r.querySelector("[data-tr]").dataset.tr; const c = S.contacts.find((x) => x.type === C.AdvType.Repeater && hex(x.publicKey, 2) === h); if (c) menuContact(e, c); }));
+    m.querySelectorAll(".rep").forEach((r) => (r.onclick = r.oncontextmenu = (e) => {
+      if (e.type === "click" && e.target.closest("button")) return;   // estrella i Trace tenen la seva funcio
+      e.preventDefault(); const h = r.querySelector("[data-tr]").dataset.tr;
+      const c = S.contacts.find((x) => x.type === C.AdvType.Repeater && hex(x.publicKey, 2) === h); if (c) menuContact(e, c);
+    }));
     m.querySelectorAll("[data-fav]").forEach((b) => (b.onclick = () => {
       const h = b.dataset.fav; S.favs = S.favs.includes(h) ? S.favs.filter((x) => x !== h) : [...S.favs, h];
       save("mcb_favs", S.favs); render();
@@ -1045,7 +1050,7 @@ window.addEventListener("DOMContentLoaded", () => {
     const q = $("q") || $("qr") || $("qc") || $("qs") || $("qm");
     if (q && (e.key === "F3" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f"))) { e.preventDefault(); q.focus(); q.select(); }
   });
-  document.addEventListener("click", (e) => { if (!$("ctx").contains(e.target)) closeMenu(); });
+  document.addEventListener("click", (e) => { if (Date.now() - ctxOpenedAt > 350 && !$("ctx").contains(e.target)) closeMenu(); });
   document.addEventListener("contextmenu", (e) => {
     if (e.defaultPrevented) return;
     if (e.target.closest("input,textarea,#ctx,#modal")) return; // deixa el menu normal per copiar/enganxar
