@@ -1,0 +1,65 @@
+# Registre de canvis · Registro de cambios
+
+Totes les versions són de desembre del 2026.
+
+## v2.11
+- Mode expert: un sol botó `flood.max 14`, el valor acordat a la xarxa. Per posar-ne un altre, la consola mostra la comanda per escriure-la a mà.
+
+## v2.10
+- El botó **enrere** d'Android navega dins l'app (tanca menús, torna a la llista) en lloc de sortir-ne i tallar el Bluetooth. Per sortir, cal prémer-lo dues vegades.
+- En tornar a l'app, si el Bluetooth s'ha tallat, **reconnecta de seguida**.
+
+## v2.9
+- La pestanya ⚙️ **Node** s'obre sense connectar: **Exporta** i **Importa** funcionen sempre.
+
+## v2.8
+- Els **enllaços** dels missatges es poden clicar i s'obren en una pestanya nova.
+- Consola del repetidor: botó **📏 Límits** (`flood.max`, `loop.detect`, trigger del ping) i botons per canviar-los en mode expert, inclòs `/ping` + hash propi.
+- README en català i castellà, llicència **MIT** i avisos de llibreries de tercers.
+
+## v2.7
+- **🗺 Ruta al mapa**: camí tu → repetidors → destinació, amb l'SNR de cada salt després d'un trace i la distància de cada tram. Mapa en mode fosc.
+- **📍 Ubicació** obre Google Maps.
+
+## v2.6
+- **📍 Ubicació** i distància dels nodes que la comparteixen, al menú de contactes, repetidors i noms dels missatges.
+
+## v2.5
+- Corregit: l'estat "📡 repetit" i "✓ entregat" es perdia quan el canal arribava al màxim de missatges.
+- Historial: de 300 a **1.000 missatges per conversa**.
+
+## v2.4
+- **Importar afegeix** missatges als que ja hi ha, sense duplicats, i no esborra res. Ja no recarrega la pàgina ni talla el Bluetooth.
+- **Reconnexió automàtica** del Bluetooth si es perd la connexió.
+
+## v2.3
+- Els **preferits** de l'app oficial surten com a ⭐ i a dalt de la llista.
+- **📈 Telemetria** dels nodes (bateria, temperatura, GPS…).
+- Bateria en **%** (cel·les LiPo).
+- **💾 Exportar / 📂 Importar** la configuració i l'historial.
+
+## v2.2
+- Clic o botó dret sobre el **nom de qui escriu** per obrir el seu menú.
+- Botons ràpids a la consola (`zc.info`, `mc.neighbors`, `clock`, `advert`…) i **mode expert**.
+
+## v2.1
+- **Cerca** a tots els missatges, que tolera accents, majúscules i lletres doblades. També cerca dins de cada conversa.
+
+## v2.0
+- Pestanya **Sales** pròpia.
+- Cercador de canals, **unir-se a canals #etiqueta** i sortir-ne.
+
+## v1.9
+- Sales (room servers) amb accés a la consola.
+
+## v1.8
+- **Consola d'administració remota** dels repetidors per ràdio, amb login i historial de comandes.
+
+## v1.7
+- Canals i contactes **fixats a dalt**.
+
+## v1.0 – v1.6
+- Primeres versions: canals, missatges directes, repetidors, trace, detecció de repeticions dels missatges enviats ("📡 repetit ×N"), instal·lable com a app.
+
+---
+B61 · WhatsApp @Josep1958 · MeshCore #radioferits
