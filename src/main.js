@@ -7,7 +7,7 @@ import Packet from "@liamcottle/meshcore.js/src/packet.js";
 import { ecb } from "@noble/ciphers/aes";
 import { sha256 } from "@noble/hashes/sha256";
 
-const VERSION = "2.16";
+const VERSION = "2.17";
 const $ = (id) => document.getElementById(id);
 const hex = (b, n) => Array.from(b.slice(0, n ?? b.length)).map((x) => x.toString(16).padStart(2, "0")).join("");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -1126,7 +1126,12 @@ window.addEventListener("DOMContentLoaded", () => {
 
   // botó enrere d'Android: navega dins l'app en lloc de sortir (sortir talla el Bluetooth)
   let lastBack = 0;
-  history.replaceState({ mcb: 0 }, ""); history.pushState({ mcb: 1 }, "");
+  // Chrome salta les entrades d'historial creades sense un toc de l'usuari (i llavors enrere tanca l'app):
+  // per aixo la trampa s'arma (i es rearma) dins de cada toc o tecla, que si compten com a gest
+  history.replaceState({ mcb: 0 }, "");
+  const armBack = () => { if (history.state?.mcb !== 1) history.pushState({ mcb: 1 }, ""); };
+  document.addEventListener("click", armBack, true);
+  document.addEventListener("keydown", armBack, true);
   addEventListener("popstate", () => {
     if (!$("ctx").hidden) closeMenu();
     else if (!$("modal").hidden) $("modal").hidden = true;

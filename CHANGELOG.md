@@ -2,6 +2,9 @@
 
 Totes les versions són de desembre del 2026.
 
+## v2.17
+- Botó enrere d'Android: ja no tanca l'app de cop. Chrome ignorava la protecció perquè es creava sense cap toc; ara s'arma amb cada toc.
+
 ## v2.16
 - **Mòbil:** les converses s'obren sense teclat, per poder llegir primer. El teclat surt quan toques la caixa d'escriure. Al PC el cursor continua a punt.
 - **Consola:** sense majúscula ni correcció automàtiques del teclat.
