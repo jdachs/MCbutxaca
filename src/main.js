@@ -7,7 +7,7 @@ import Packet from "@liamcottle/meshcore.js/src/packet.js";
 import { ecb } from "@noble/ciphers/aes";
 import { sha256 } from "@noble/hashes/sha256";
 
-const VERSION = "2.15";
+const VERSION = "2.16";
 const $ = (id) => document.getElementById(id);
 const hex = (b, n) => Array.from(b.slice(0, n ?? b.length)).map((x) => x.toString(16).padStart(2, "0")).join("");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -199,6 +199,29 @@ function kmBetween(a, b) {
   const x = Math.sin(dLa / 2) ** 2 + Math.cos(a.la * r) * Math.cos(b.la * r) * Math.sin(dLo / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(x));
 }
+async function selfInfo() {
+  const s = S.self;
+  if (!s) { toast("Connecta primer el node", true); return; }
+  const kv = (a, b) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`;
+  const loc = locOf(s), v = findVirtual();
+  const box = modal("📻 " + s.name, `
+    ${kv("Hash", `<code>${hex(s.publicKey, 2)}</code>`)}
+    ${kv("Ràdio", `${(s.radioFreq / 1000).toFixed(3)} MHz · BW ${(s.radioBw / 1000).toFixed(1)} kHz · SF${s.radioSf} · CR${s.radioCr}`)}
+    ${kv("Potència", `${s.txPower} dBm <small class="dim">(màx. ${s.maxTxPower})</small>`)}
+    ${kv("Bateria", S.battMv != null ? `${(S.battMv / 1000).toFixed(2)} V · ${pctTxt(S.battMv / 1000)}` : "—")}
+    ${kv("Posició", loc ? `<code>${loc.la.toFixed(5)}, ${loc.lo.toFixed(5)}</code>` : "sense posició")}
+    ${kv("Contactes", S.contacts.length)}
+    <div id="fwrow">${kv("Firmware", "…")}</div>
+    <p class="dim small">Clau pública:<br><code style="word-break:break-all">${hex(s.publicKey)}</code></p>
+    <div class="btns">${v ? '<button id="sicons">🖥 Consola del meu node</button>' : ""}<button id="sicopy">📋 Copia la clau pública</button></div>
+    ${v ? "" : '<p class="dim small">No trobo el teu node virtual (el contacte "v" + el teu nom). Si el tens, obre el seu menú a Directes → "Aquest és el meu node virtual".</p>'}`);
+  box.querySelector("#sicopy").onclick = () => { navigator.clipboard?.writeText(hex(s.publicKey)); toast("Clau copiada"); };
+  box.querySelector("#sicons")?.addEventListener("click", () => openConsole(v));
+  try {
+    const d = await S.conn.deviceQuery(C.SupportedCompanionProtocolVersion);
+    const fr = box.querySelector("#fwrow"); if (fr) fr.innerHTML = kv("Firmware", `${esc(d.firmware_build_date || "")} · ${esc((d.manufacturerModel || "").trim())} <small class="dim">(v${d.firmwareVer})</small>`);
+  } catch (e) { const fr = box.querySelector("#fwrow"); if (fr) fr.innerHTML = ""; }
+}
 function bearing(a, b) {
   const r = Math.PI / 180, y = Math.sin((b.lo - a.lo) * r) * Math.cos(b.la * r);
   const x = Math.cos(a.la * r) * Math.sin(b.la * r) - Math.sin(a.la * r) * Math.cos(b.la * r) * Math.cos((b.lo - a.lo) * r);
@@ -267,6 +290,8 @@ function contactItems(c, inConv) {
   items.push({ t: "🛰 Trace per la ruta", f: () => traceRoute(c), dis: !S.connected || !contactPath(c)?.hops.length });
   items.push({ t: "ℹ️ Info, salts i ruta", f: () => contactInfo(c) });
   items.push(locItem(c));
+  if (c.type === C.AdvType.Chat) items.push(isVirtual(c) ? { t: "🖥 Consola del meu node", f: () => openConsole(c) }
+    : { t: "🧩 Aquest és el meu node virtual", f: () => { save("mcb_selfcon", hex(c.publicKey)); toast("Desat: " + c.advName + " és el teu node virtual"); } });
   items.push({ t: "🗺 Ruta al mapa", f: () => routeMap(c), dis: !contactPath(c) });
   if (!isRep) items.push(offFav(c) && !S.pins.includes(k) ? { t: "⭐ Preferit (marcat a l'app oficial)", dis: true }
     : { t: isPin(k) ? "☆ Treu de preferits" : "⭐ Preferit", f: () => togglePin(k) });
@@ -384,6 +409,17 @@ function wire(conn) {
       try { await conn.syncDeviceTime(); } catch (e) {}
       await refreshAll();
       await drainMessages();
+      try { localStorage.setItem("mcb_devname", S.device?.name || ""); } catch (e) {}
+      if (!S._restored) {   // en tornar d'un reinici (el Xiaomi tanca el Chrome), torna on eres
+        S._restored = true;
+        try {
+          const u = JSON.parse(localStorage.getItem("mcb_ui") || "null");
+          if (u?.view === "conv" && u.open) {
+            const ok = u.open.kind === "ch" ? S.allCh?.some((x) => x.channelIdx === u.open.id) : S.contacts.some((x) => hex(x.publicKey, 6) === u.open.id);
+            if (ok) { go("conv", u.open); return; }
+          } else if (u?.view && u.view !== "conv") { go(u.view); return; }
+        } catch (e) {}
+      }
     } catch (e) { toast("Error en llegir el node", true); }
     render();
   });
@@ -478,13 +514,23 @@ function consoleRecv(k, text, snr) {
   if (CONS.k !== k) toast("Resposta de consola de " + (contactByPrefix(hexToBytes(k))?.advName || k));
 }
 function hexToBytes(h) { const a = new Uint8Array(h.length / 2); for (let i = 0; i < a.length; i++) a[i] = parseInt(h.substr(i * 2, 2), 16); return a; }
+function findVirtual() {
+  const st = load("mcb_selfcon", null), nm = S.self?.name || "";
+  const chats = S.contacts.filter((c) => c.type === C.AdvType.Chat);
+  return (st && chats.find((c) => hex(c.publicKey) === st)) ||
+    chats.find((c) => nm && c.advName === "v" + nm) ||
+    chats.find((c) => nm && c.advName.startsWith("v") && c.advName.slice(1).trim() === nm.trim()) || null;
+}
+const isVirtual = (c) => !!c && !!findVirtual() && hex(findVirtual().publicKey) === hex(c.publicKey);
 function openConsole(c) {
   const k = hex(c.publicKey, 6); CONS.k = k; CONS.c = c;
-  const box = modal("🖥 " + c.advName, "");
+  const virt = isVirtual(c);
+  if (virt) CONS.logged[k] = true;   // el node propi no demana login
+  const box = modal("🖥 " + (virt ? "El meu node · " : "") + c.advName, "");
   $("modal").querySelector(".box").classList.add("consbox");
   if (!CONS.logged[k]) {
     box.innerHTML = `<p class="dim small">Login d'administrador per ràdio. La contrasenya no es desa.</p>
-      <input id="conspw" type="password" class="search" placeholder="Contrasenya d'admin" autocomplete="off">
+      <input id="conspw" type="password" class="search" placeholder="Contrasenya d'admin" autocomplete="off" autocapitalize="none" autocorrect="off">
       <div style="display:flex;gap:8px"><button id="conslog">Entra</button><button id="consguest">Sense contrasenya</button></div>
       <p id="consst" class="dim small"></p>`;
     const go_ = async (pw) => {
@@ -498,11 +544,12 @@ function openConsole(c) {
     $("conslog").onclick = () => go_($("conspw").value);
     $("consguest").onclick = () => go_("");
     $("conspw").onkeydown = (e) => { if (e.key === "Enter") go_($("conspw").value); };
-    $("conspw").focus();
+    if (!IS_TOUCH) $("conspw").focus();
     return;
   }
   const isRep = c.type === C.AdvType.Repeater, expert = load("mcb_expert", false);
-  const QB = isRep ? [["📏 Límits", "get flood.max|get loop.detect|help mc.ping"], ["📋 Paràmetres", "get name|get radio|get tx|get af|get txdelay|get direct.txdelay|get rxdelay|get flood.max|get loop.detect|get repeat|get advert.interval|get flood.advert.interval|get lat|get lon"], ["ℹ️ Info", "zc.info"], ["📊 Stats", "zc.stats"], ["📡 MT stats", "mt.stats"], ["👥 Veïns", "mc.neighbors"], ["🕐 Rellotge", "clock"], ["📣 Advert", "advert"], ["❓ help", "help"], ["help mc", "help mc"], ["help mt", "help mt"], ["help zc", "help zc"]]
+  const QB = virt ? [["ℹ️ Info", "zc.info"], ["📊 Stats", "zc.stats"], ["📡 MT stats", "mt.stats"], ["📻 MT canals", "mt.channel"], ["🕐 Rellotge", "clock"], ["❓ help", "help"], ["help mc", "help mc"], ["help mt", "help mt"], ["help zc", "help zc"]]
+           : isRep ? [["📏 Límits", "get flood.max|get loop.detect|help mc.ping"], ["📋 Paràmetres", "get name|get radio|get tx|get af|get txdelay|get direct.txdelay|get rxdelay|get flood.max|get loop.detect|get repeat|get advert.interval|get flood.advert.interval|get lat|get lon"], ["ℹ️ Info", "zc.info"], ["📊 Stats", "zc.stats"], ["📡 MT stats", "mt.stats"], ["👥 Veïns", "mc.neighbors"], ["🕐 Rellotge", "clock"], ["📣 Advert", "advert"], ["❓ help", "help"], ["help mc", "help mc"], ["help mt", "help mt"], ["help zc", "help zc"]]
                    : [["🕐 Rellotge", "clock"], ["❓ help", "help"]];
   const ph = "/ping" + hex(c.publicKey, 2);
   const XB = isRep ? [["flood.max 14", "set flood.max 14"],
@@ -510,19 +557,19 @@ function openConsole(c) {
     ["ping → " + ph, "mc.ping.trigger " + ph], ["ping → /ping", "mc.ping.trigger /ping"],
     ["🕐 Sincronitza rellotge", "clock sync"], ["👥 Sala ON", "mc.room.enable on"], ["🚫 Sala OFF", "mc.room.enable off"], ["🔄 Reinicia el node", "reboot"]] : [["🕐 Sincronitza rellotge", "clock sync"], ["🔄 Reinicia el node", "reboot"]];
   box.innerHTML = `<div class="qbtns">${QB.map(([t, cmd]) => `<button class="qb" data-cmd="${esc(cmd)}" title="${esc(cmd)}">${esc(t)}</button>`).join("")}
-      <label class="xp"><input type="checkbox" id="xpchk" ${expert ? "checked" : ""}> Mode expert</label></div>
-    ${expert ? `<div class="qbtns xpb">${XB.map(([t, cmd]) => `<button class="qb warn" data-xcmd="${esc(cmd)}" title="${esc(cmd)}">${esc(t)}</button>`).join("")}</div>` : ""}
+      ${virt ? "" : `<label class="xp"><input type="checkbox" id="xpchk" ${expert ? "checked" : ""}> Mode expert</label>`}</div>
+    ${expert && !virt ? `<div class="qbtns xpb">${XB.map(([t, cmd]) => `<button class="qb warn" data-xcmd="${esc(cmd)}" title="${esc(cmd)}">${esc(t)}</button>`).join("")}</div>` : ""}
     <div id="consout" class="consout"></div>
-    <div class="consin"><span>&gt;</span><input id="conscmd" autocomplete="off" spellcheck="false" placeholder="comanda (p. ex. zc.info, help mc.room)"></div>
-    <p class="dim small">↑/↓ historial · Esc tanca · cada comanda va per ràdio i triga uns segons</p>`;
+    <div class="consin"><span>&gt;</span><input id="conscmd" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="comanda (p. ex. zc.info, help mc.room)"></div>
+    <p class="dim small">↑/↓ historial · Esc tanca · ${virt ? "el teu node respon a l'instant, sense passar per l'aire" : "cada comanda va per ràdio i triga uns segons"}</p>`;
   consPaint();
-  const inp = $("conscmd"); inp.focus();
+  const inp = $("conscmd"); if (!IS_TOUCH) inp.focus();
   const send = async (cmd) => {
     if (CONS.hist[CONS.hist.length - 1] !== cmd) { CONS.hist.push(cmd); if (CONS.hist.length > 100) CONS.hist.shift(); save("mcb_cons_hist", CONS.hist); }
     if (cmd === "clear" || cmd === "cls") { CONS.log[k] = []; consPaint(); return; }
     consLine(k, "tx", "> " + cmd);
     try {
-      await S.conn.sendTextMessage(c.publicKey, cmd, 1);
+      await S.conn.sendTextMessage(c.publicKey, cmd, virt ? 0 : 1);
       clearTimeout(CONS.wait);
       CONS.wait = setTimeout(() => { CONS.wait = null; consLine(k, "err", "(sense resposta en 20 s; potser no ha arribat, torna-ho a provar)"); }, 20000);
       consPaint();
@@ -534,7 +581,7 @@ function openConsole(c) {
     if (!confirm("Mode expert: enviar «" + b.dataset.xcmd + "» a " + c.advName + "?")) return;
     sendSeq(b.dataset.xcmd); inp.focus();
   }));
-  $("xpchk").onchange = (e) => { save("mcb_expert", e.target.checked); openConsole(c); };
+  if ($("xpchk")) $("xpchk").onchange = (e) => { save("mcb_expert", e.target.checked); openConsole(c); };
   inp.onkeydown = async (e) => {
     if (e.key === "ArrowUp") { e.preventDefault(); if (CONS.hist.length) { CONS.hi = Math.min(CONS.hi + 1, CONS.hist.length - 1); inp.value = CONS.hist[CONS.hist.length - 1 - CONS.hi]; } }
     else if (e.key === "ArrowDown") { e.preventDefault(); CONS.hi = Math.max(CONS.hi - 1, -1); inp.value = CONS.hi < 0 ? "" : CONS.hist[CONS.hist.length - 1 - CONS.hi]; }
@@ -700,6 +747,7 @@ async function drainMessages() {
       } else if (r.contactMessage) {
         const m = r.contactMessage, c = contactByPrefix(m.pubKeyPrefix);
         if (m.txtType === 1) { consoleRecv(hex(m.pubKeyPrefix, 6), m.text, m.snr); continue; }
+        if (!$("modal").hidden && CONS.k === hex(m.pubKeyPrefix, 6) && isVirtual(c)) { consoleRecv(CONS.k, m.text, null); continue; }
         pushMsg("dm:" + hex(m.pubKeyPrefix, 6), {
           t: m.senderTimestamp || now(), from: c ? c.advName : hex(m.pubKeyPrefix, 6),
           text: m.text, hops: hopsTxt(m.pathLen), snr: m.snr,
@@ -841,12 +889,14 @@ function onTraceFrame(f) {
 }
 
 // ---------------------------------------------------------------- vistes
+const IS_TOUCH = matchMedia("(pointer: coarse)").matches;
 function go(view, open) {
   S.view = view; if (open) S.open = open;
+  try { localStorage.setItem("mcb_ui", JSON.stringify({ view, open: S.open })); } catch (e) {}
   if (view === "conv" && S.open) { S.unread[keyOf(S.open)] = 0; persist(); }
   if (view === "conv") setTimeout(updCount, 0);
   render();
-  if (view === "conv") { const mm = $("main"); mm.scrollTop = mm.scrollHeight; setTimeout(() => { mm.scrollTop = mm.scrollHeight; $("msgin")?.focus(); }, 30); }
+  if (view === "conv") { const mm = $("main"); mm.scrollTop = mm.scrollHeight; setTimeout(() => { mm.scrollTop = mm.scrollHeight; if (!IS_TOUCH) $("msgin")?.focus(); }, 30); }
   else { S._jumpTop = true; render(); $("main").scrollTop = 0; }
 }
 
@@ -1043,6 +1093,8 @@ function updCount() {
 // ---------------------------------------------------------------- inici
 window.addEventListener("DOMContentLoaded", () => {
   $("connbtn").onclick = () => (S.connected ? disconnect() : connect());
+  $("node").style.cursor = "pointer"; $("node").title = "Informació del meu node";
+  $("node").onclick = $("node").oncontextmenu = (e) => { e.preventDefault(); selfInfo(); };
   document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => go(b.dataset.v)));
   $("send").onclick = sendMsg;
   document.addEventListener("keydown", (e) => {
@@ -1058,6 +1110,19 @@ window.addEventListener("DOMContentLoaded", () => {
   });
   $("main").addEventListener("scroll", closeMenu);
   $("modal").addEventListener("click", (e) => { if (e.target.id === "modal") $("modal").hidden = true; });
+
+  // si el navegador recorda el node (permís ja donat), connecta sol en obrir
+  (async () => {
+    try {
+      const want = localStorage.getItem("mcb_devname");
+      if (!want || !navigator.bluetooth?.getDevices) return;
+      const d = (await navigator.bluetooth.getDevices()).find((x) => x.name === want);
+      if (!d || S.connected) return;
+      S.device = d; S.manualDisc = false; setStatus("Reconnectant…");
+      wire(new WebBleConnection(d));
+      setTimeout(() => { if (!S.connected && S.conn) setStatus("Desconnectat"); }, 12000);
+    } catch (e) {}
+  })();
 
   // botó enrere d'Android: navega dins l'app en lloc de sortir (sortir talla el Bluetooth)
   let lastBack = 0;

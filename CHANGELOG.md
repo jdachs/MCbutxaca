@@ -2,6 +2,13 @@
 
 Totes les versions són de desembre del 2026.
 
+## v2.16
+- **Mòbil:** les converses s'obren sense teclat, per poder llegir primer. El teclat surt quan toques la caixa d'escriure. Al PC el cursor continua a punt.
+- **Consola:** sense majúscula ni correcció automàtiques del teclat.
+- **Info del meu node:** tocant el nom del node de dalt, es veu el hash, la ràdio (freqüència, BW, SF, CR), la potència, la bateria, la posició, el firmware i la clau pública.
+- **🖥 Consola del meu node** (ZephtaCore): obre la consola del node virtual ("v" + nom), sense login i amb botons ràpids. Si no el troba sol, al menú del contacte hi ha "Aquest és el meu node virtual".
+- **Si el mòbil tanca l'app** en canviar a una altra (Xiaomi), en tornar-hi recorda la conversa o pestanya on eres i, si el navegador ho permet, reconnecta el node sol.
+
 ## v2.15
 - Corregit: en **tocar** (clic) una sala, un repetidor o el nom de qui escriu, el menú s'obria i es tancava a l'instant. Ara s'obre bé, també al mòbil.
 - Els repetidors també obren el menú amb un toc, no només amb el botó dret.

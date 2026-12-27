@@ -4,6 +4,14 @@ Client web lleuger per a nodes **MeshCore** (companion) per Bluetooth: canals, m
 
 *Cliente web ligero para nodos **MeshCore** (companion) por Bluetooth: canales, mensajes directos, repetidores, salas, consola de administración remota, trace y ruta en el mapa.*
 
+> ### ▶️ Prova-la ara · Pruébala ahora
+> ## [jdachs.github.io/MCbutxaca](https://jdachs.github.io/MCbutxaca/)
+> Amb **Chrome** al PC o a Android, sense instal·lar res. Després de la primera visita, funciona també **sense internet** (el Bluetooth amb el node no en necessita).
+> *Con **Chrome** en PC o Android, sin instalar nada. Tras la primera visita, funciona también **sin internet** (el Bluetooth con el nodo no lo necesita).*
+>
+> 🛡️ **Previsió de fallada d'internet:** també es pot **instal·lar en local** (PC o Android) i fer-la servir sense dependre de cap servidor extern. Instruccions a sota.
+> 🛡️ ***Previsión de caída de internet:** también se puede **instalar en local** (PC o Android) y usarla sin depender de ningún servidor externo. Instrucciones abajo.*
+
 ---
 
 ## 🇦🇩 Català
@@ -13,7 +21,7 @@ Client web lleuger per a nodes **MeshCore** (companion) per Bluetooth: canals, m
 - **Chrome** o **Edge** (Firefox i Safari no tenen Web Bluetooth).
 - El Web Bluetooth només funciona des de `https://` o des de **`localhost`**. Per això el MCbutxaca s'obre amb un petit servidor local.
 
-### Instal·lació al PC (Windows)
+### Instal·lació en local al PC (Windows)
 1. Instal·la **Python 3** des de python.org (marca "Add Python to PATH").
 2. Descomprimeix el zip. Queda una carpeta `MCbutxaca`.
 3. Fes doble clic a **`MCbutxaca.bat`**. S'obre el navegador a `http://localhost:8000/`.
@@ -23,7 +31,7 @@ Client web lleuger per a nodes **MeshCore** (companion) per Bluetooth: canals, m
 
 Linux / Mac: dins la carpeta, executa `python3 -m http.server 8000 --bind 127.0.0.1` i obre `http://localhost:8000/`.
 
-### Instal·lació a Android
+### Instal·lació en local a Android
 1. Copia la carpeta `MCbutxaca` al mòbil, a **`Download/MCbutxaca`** (cable USB, FTP…). Ha d'incloure la subcarpeta `leaflet`.
 2. Instal·la l'app **Simple HTTP Server** (`jp.ubi.common.http.server`) de la Play Store.
 3. A la seva configuració:
@@ -55,7 +63,7 @@ Linux / Mac: dins la carpeta, executa `python3 -m http.server 8000 --bind 127.0.
 - **Chrome** o **Edge** (Firefox y Safari no tienen Web Bluetooth).
 - El Web Bluetooth solo funciona desde `https://` o desde **`localhost`**. Por eso MCbutxaca se abre con un pequeño servidor local.
 
-### Instalación en PC (Windows)
+### Instalación en local en PC (Windows)
 1. Instala **Python 3** desde python.org (marca "Add Python to PATH").
 2. Descomprime el zip. Queda una carpeta `MCbutxaca`.
 3. Haz doble clic en **`MCbutxaca.bat`**. Se abre el navegador en `http://localhost:8000/`.
@@ -65,7 +73,7 @@ Linux / Mac: dins la carpeta, executa `python3 -m http.server 8000 --bind 127.0.
 
 Linux / Mac: dentro de la carpeta, ejecuta `python3 -m http.server 8000 --bind 127.0.0.1` y abre `http://localhost:8000/`.
 
-### Instalación en Android
+### Instalación en local en Android
 1. Copia la carpeta `MCbutxaca` al móvil, en **`Download/MCbutxaca`** (cable USB, FTP…). Debe incluir la subcarpeta `leaflet`.
 2. Instala la app **Simple HTTP Server** (`jp.ubi.common.http.server`) de la Play Store.
 3. En su configuración:
