@@ -7,7 +7,7 @@ import Packet from "@liamcottle/meshcore.js/src/packet.js";
 import { ecb } from "@noble/ciphers/aes";
 import { sha256 } from "@noble/hashes/sha256";
 
-const VERSION = "2.17";
+const VERSION = "2.18";
 const $ = (id) => document.getElementById(id);
 const hex = (b, n) => Array.from(b.slice(0, n ?? b.length)).map((x) => x.toString(16).padStart(2, "0")).join("");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -32,7 +32,8 @@ const S = {
 };
 
 function load(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } }
-function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+const LWW = { mcb_pins: 1, mcb_favs: 1, mcb_cons_hist: 1 };   // per sincronitzar: guanya el canvi mes recent
+function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); if (LWW[k]) localStorage.setItem(k + "_t", String(Date.now())); } catch (e) {} }
 function persist() { save("mcb_msgs", S.msgs); save("mcb_unread", S.unread); }
 
 // ---------------------------------------------------------------- utilitats
@@ -410,6 +411,7 @@ function wire(conn) {
       await refreshAll();
       await drainMessages();
       try { localStorage.setItem("mcb_devname", S.device?.name || ""); } catch (e) {}
+      setTimeout(() => autoSync("connect"), 2500);
       if (!S._restored) {   // en tornar d'un reinici (el Xiaomi tanca el Chrome), torna on eres
         S._restored = true;
         try {
@@ -453,7 +455,7 @@ function autoReconnect(n = 0) {
 }
 
 async function disconnect() {
-  S.manualDisc = true; clearTimeout(recT);
+  S.manualDisc = true; clearTimeout(recT); autoSync("disc");
   try { await S.conn?.close(); } catch (e) {}
   S.connected = false; setStatus("Desconnectat"); render();
 }
@@ -666,6 +668,105 @@ function importCfg() {
     toast(`Importat: ${added} missatges nous afegits`);
   };
   inp.click();
+}
+
+// ---------------------------------------------------------------- sincronitzacio amb el PC (mcsync.py, xarxa local)
+// El PC guarda una copia; cada aparell baixa, fusiona sense duplicats i torna a pujar. Sense internet: WiFi o punt d'acces.
+const SYNC = { busy: false, status: "", etag: null, lastBody: null };
+const syncCfg = () => load("mcb_sync", null);
+const lwwT = (k) => +localStorage.getItem(k + "_t") || 0;
+const tas = (u) => (/^https?:\/\/(127\.|localhost|\[::1\])/i.test(u) ? "loopback" : "local");
+async function sfetch(u, opt = {}, ms = 4000) {
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
+  try { return await fetch(u, { ...opt, signal: ac.signal, cache: "no-store", targetAddressSpace: tas(u) }); } finally { clearTimeout(t); }
+}
+function takeSyncHash() {
+  const m = location.hash.match(/[#&]sync=([A-Za-z0-9_\-]+)/); if (!m) return;
+  try {
+    const j = JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g, "+").replace(/_/g, "/")))));
+    if (!j.t || !Array.isArray(j.u) || !j.u.length) throw 0;
+    const old = syncCfg();
+    const urls = [...new Set([...j.u, ...(old && old.token === j.t ? old.urls : [])])].slice(0, 12);
+    save("mcb_sync", { urls, token: j.t, host: j.h || "PC", last: null });
+    if (!old || old.token !== j.t) localStorage.removeItem("mcb_sync_ok");
+    setTimeout(() => toast("🔗 Emparellat amb " + (j.h || "el PC") + ". Ves a Node → ☁️ Sincronitza ara"), 600);
+  } catch (e) { setTimeout(() => toast("Codi d'emparellament no vàlid", true), 600); }
+  history.replaceState(null, "", location.pathname + location.search);
+}
+function findServer(cfg) {
+  const order = [...new Set([cfg.last, ...cfg.urls].filter(Boolean))];
+  return new Promise((res) => {
+    let left = order.length, done = false; if (!left) return res(null);
+    order.forEach((u) => sfetch(u + "/ping", {}, 3000).then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (!done && j && j.app === "mcsync") { done = true; res(u); } }).catch(() => {})
+      .finally(() => { if (--left === 0 && !done) res(null); }));
+  });
+}
+function syncBlob() {
+  return { app: "MCbutxaca", v: 1, msgs: S.msgs, pins: S.pins, pinsT: lwwT("mcb_pins"), favs: S.favs, favsT: lwwT("mcb_favs"),
+    hist: CONS.hist, histT: lwwT("mcb_cons_hist") };
+}
+function syncMerge(r) {
+  const added = mergeMsgs(S.msgs, r.msgs || {});
+  const take = (k, arr, t, set) => { if ((t || 0) > lwwT(k) && Array.isArray(arr)) { set(arr); localStorage.setItem(k, JSON.stringify(arr)); localStorage.setItem(k + "_t", String(t)); } };
+  take("mcb_pins", r.pins, r.pinsT, (a) => (S.pins = a));
+  take("mcb_favs", r.favs, r.favsT, (a) => (S.favs = a));
+  take("mcb_cons_hist", r.hist, r.histT, (a) => { CONS.hist.length = 0; CONS.hist.push(...a); });
+  persist();
+  return added;
+}
+function setSyncSt(t) { SYNC.status = t; const el = $("syncst"); if (el) el.textContent = syncStTxt(); }
+function syncStTxt() {
+  if (SYNC.status) return SYNC.status;
+  const l = load("mcb_sync_last", null);
+  return l ? `✅ ${hhmm(Math.floor(l.t / 1000))} · ${l.u.replace(/^https?:\/\//, "")}` : "Encara no s'ha sincronitzat";
+}
+async function doSync(why) {
+  const cfg = syncCfg(); if (!cfg || SYNC.busy) return;
+  SYNC.busy = true; const manual = why === "manual";
+  if (manual) setSyncSt("⏳ Buscant el PC…");
+  try {
+    const u = await findServer(cfg);
+    if (!u) { setSyncSt("📴 No es troba el PC"); if (manual) toast("No trobo el PC: el mcsync està engegat i esteu a la mateixa xarxa?", true); return; }
+    if (cfg.last !== u) { cfg.last = u; save("mcb_sync", cfg); }
+    const H = { "X-Token": cfg.token };
+    for (let i = 0; i < 4; i++) {
+      const mine = JSON.stringify(syncBlob());
+      const g = await sfetch(u + "/dades", { headers: mine === SYNC.lastBody && SYNC.etag ? { ...H, "If-None-Match": SYNC.etag } : H }, 10000);
+      if (g.status === 401) throw new Error("clau");
+      if (g.status === 304) { syncDone(u, 0, manual); return; }
+      if (!g.ok) throw new Error("HTTP " + g.status);
+      const etag = g.headers.get("ETag") || "0", txt = await g.text();
+      let remote = {}; try { remote = JSON.parse(txt) || {}; } catch (e) {}
+      const added = syncMerge(remote);
+      const body = JSON.stringify(syncBlob());
+      if (body === txt) { SYNC.etag = etag; SYNC.lastBody = body; syncDone(u, added, manual); return; }
+      const p = await sfetch(u + "/dades", { method: "PUT", headers: { ...H, "If-Match": etag, "Content-Type": "application/json" }, body }, 20000);
+      if (p.status === 412) continue;            // un altre aparell ha pujat alhora: tornem a fusionar
+      if (p.status === 401) throw new Error("clau");
+      if (!p.ok) throw new Error("HTTP " + p.status);
+      SYNC.etag = p.headers.get("ETag"); SYNC.lastBody = body;
+      syncDone(u, added, manual); return;
+    }
+    throw new Error("massa conflictes");
+  } catch (e) {
+    const m = e.message === "clau" ? "🔑 Clau incorrecta: torna a escanejar el QR" : "⚠️ Error: " + (e.name === "AbortError" ? "temps esgotat" : e.message);
+    setSyncSt(m); if (manual) toast(m, true);
+  } finally { SYNC.busy = false; }
+}
+function syncDone(u, added, manual) {
+  localStorage.setItem("mcb_sync_ok", "1");
+  save("mcb_sync_last", { t: Date.now(), u, added }); SYNC.status = ""; setSyncSt("");
+  if (added) render();
+  if (manual) toast(added ? `☁️ Sincronitzat: ${added} missatges nous` : "☁️ Sincronitzat");
+}
+// automatica nomes despres d'una primera sincronitzacio manual (que es quan el Chrome demana el permis de xarxa local)
+function autoSync(why) { if (syncCfg() && localStorage.getItem("mcb_sync_ok")) doSync(why); }
+function addSyncUrl() {
+  const cfg = syncCfg(); if (!cfg) return;
+  let u = prompt("Adreça del PC (la que mostra el mcsync), p. ex. 192.168.43.25:8770", "");
+  if (!u) return; u = u.trim().replace(/\/+$/, ""); if (!/^https?:\/\//.test(u)) u = "http://" + u; if (!/:\d+$/.test(u)) u += ":8770";
+  cfg.urls = [u, ...cfg.urls.filter((x) => x !== u)].slice(0, 12); cfg.last = u; save("mcb_sync", cfg); render(); doSync("manual");
 }
 
 // ---------------------------------------------------------------- cerca tolerant als missatges
@@ -1047,7 +1148,7 @@ function render() {
   }
 
   else if (S.view === "node") {
-    const s = S.self;
+    const s = S.self, sc = syncCfg();
     m.innerHTML = `<h2>Node</h2>
       <div class="card"><b>${esc(s?.name || "—")}</b><br><small class="dim">Clau pública: <code>${s ? hex(s.publicKey, 4) + "…" + hex(s.publicKey).slice(-8) : "—"}</code></small>
       <div class="kv"><span>Bateria</span><b>${v != null ? pctTxt(v) + " · " + v.toFixed(2) + " V" : "—"}</b></div>
@@ -1063,6 +1164,12 @@ function render() {
         <button id="b-imp">📂 Importa la configuració</button>
         <button id="b-clear" class="warn">🧹 Esborra l'historial d'aquest mòbil</button>
       </div>
+      <div class="card"><b>☁️ Sincronització amb el PC</b><br>
+      <small class="dim">${sc ? `Emparellat amb <b>${esc(sc.host)}</b> · ${sc.urls.length > 1 ? sc.urls.length + " adreces recordades" : "1 adreça recordada"}`
+        : "Sense emparellar. Al PC, engega <code>mcsync.py</code> i escaneja amb el mòbil el QR que mostra."}</small>
+      ${sc ? `<div class="kv"><span>Estat</span><b id="syncst">${esc(syncStTxt())}</b></div>` : ""}</div>
+      ${sc ? `<div class="btns"><button id="b-sync">☁️ Sincronitza ara</button><button id="b-surl">➕ Afegeix adreça a mà</button><button id="b-sforget" class="warn">🔗 Oblida l'emparellament</button></div>
+      <p class="dim small">Es sincronitza sol en connectar, cada 3 minuts i en sortir de l'app, quan el PC és a la mateixa xarxa. Esborrar l'historial d'un aparell no l'esborra dels altres.</p>` : ""}
       <p class="dim small">La configuració del node (ràdio, nom, claus, WiFi…) es fa amb l'app oficial de MeshCore.</p>
       <p class="dim small center">MCbutxaca v${VERSION}</p>`;
     $("b-batt").onclick = async () => { await refreshBattery(); render(); toast("Bateria actualitzada"); };
@@ -1070,6 +1177,10 @@ function render() {
     $("b-adv1").onclick = async () => { try { await S.conn.sendFloodAdvert(); toast("Advert inundat enviat"); } catch (e) { toast("Error", true); } };
     $("b-ref").onclick = async () => { await refreshAll(); render(); toast("Actualitzat"); };
     $("b-exp").onclick = exportCfg; $("b-imp").onclick = importCfg;
+    if (sc) {
+      $("b-sync").onclick = () => doSync("manual"); $("b-surl").onclick = addSyncUrl;
+      $("b-sforget").onclick = () => { if (confirm("Oblidar l'emparellament amb el PC? Els missatges d'aquest aparell no s'esborren.")) { ["mcb_sync", "mcb_sync_ok", "mcb_sync_last"].forEach((k) => localStorage.removeItem(k)); render(); } };
+    }
     $("b-clear").onclick = () => { if (confirm("Esborrar tots els missatges desats en aquest dispositiu?")) { S.msgs = {}; S.unread = {}; persist(); render(); } };
     ["b-batt", "b-adv0", "b-adv1", "b-ref"].forEach((id) => ($(id).disabled = !S.connected));
   }
@@ -1092,6 +1203,11 @@ function updCount() {
 
 // ---------------------------------------------------------------- inici
 window.addEventListener("DOMContentLoaded", () => {
+  takeSyncHash();
+  addEventListener("hashchange", () => { takeSyncHash(); if (S.view === "node") render(); });   // QR escanejat amb l'app ja oberta
+  setTimeout(() => autoSync("load"), 2000);
+  setInterval(() => { if (document.visibilityState === "visible") autoSync("timer"); }, 180000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") autoSync("hidden"); });
   $("connbtn").onclick = () => (S.connected ? disconnect() : connect());
   $("node").style.cursor = "pointer"; $("node").title = "Informació del meu node";
   $("node").onclick = $("node").oncontextmenu = (e) => { e.preventDefault(); selfInfo(); };

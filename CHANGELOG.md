@@ -2,6 +2,11 @@
 
 Totes les versions són de desembre del 2026.
 
+## v2.18
+- ☁️ Sincronització amb el PC per xarxa local, sense internet: el programa `mcsync.py` (al PC) guarda una còpia i cada aparell hi fusiona els seus missatges sense duplicats.
+- Emparellament amb un codi QR; l'app recorda les adreces del PC (casa, punt d'accés del mòbil…) i prova totes.
+- Sincronització automàtica en connectar, cada 3 minuts i en sortir de l'app. Fixats, preferits i historial de consola: guanya el canvi més recent.
+
 ## v2.17
 - Botó enrere d'Android: ja no tanca l'app de cop. Chrome ignorava la protecció perquè es creava sense cap toc; ara s'arma amb cada toc.
 

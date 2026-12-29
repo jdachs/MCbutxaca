@@ -48,6 +48,14 @@ Linux / Mac: dins la carpeta, executa `python3 -m http.server 8000 --bind 127.0.
 - Al Simple HTTP Server: **Inici automàtic** activat i **bateria sense restriccions**.
 - A les apps recents, mantén premuda la targeta del servidor i posa-li el **cadenat 🔒**.
 
+### ☁️ Sincronitzar el PC i el mòbil (opcional)
+1. Copia `mcsync.py` al PC (amb Python 3) i executa `python mcsync.py`. S'obre una pàgina amb un codi QR.
+2. A la mateixa pàgina, toca **💻 Emparella el MCbutxaca d'aquest PC**.
+3. Amb la càmera del mòbil, escaneja el QR. Després, al mòbil: **Node → ☁️ Sincronitza ara** i accepta el permís de "xarxa local".
+4. Perquè s'engegui sol amb el Windows: `python mcsync.py --inici` (per treure'l: `--treu`).
+- Funciona quan PC i mòbil són a la mateixa xarxa (WiFi de casa o punt d'accés del mòbil). Sense internet.
+- Si en una xarxa nova el mòbil no troba el PC, torna a escanejar el QR.
+
 ### Coses a saber
 - El node només accepta **una connexió Bluetooth alhora**. Tanca l'app oficial o desconnecta el PC abans de connectar el mòbil.
 - L'historial es desa **al navegador de cada dispositiu**. No esborris les dades del lloc sense fer abans **Node → 💾 Exporta la configuració**.
