@@ -24,12 +24,12 @@ Client web lleuger per a nodes **MeshCore** (companion) per Bluetooth: canals, m
 ### Instal·lació en local al PC (Windows)
 1. Instal·la **Python 3** des de python.org (marca "Add Python to PATH").
 2. Descomprimeix el zip. Queda una carpeta `MCbutxaca`.
-3. Fes doble clic a **`MCbutxaca.bat`**. S'obre el navegador a `http://localhost:8000/`.
+3. Fes doble clic a **`MCbutxaca.bat`**. S'obre el navegador a `http://localhost:8770/` (el programa `mcsync.py` serveix l'app i, si vols, la sincronització amb el mòbil).
    - No tanquis la finestra negra mentre facis servir l'app: és el servidor.
 4. Toca **Connecta**, tria el teu node a la llista i accepta.
 5. (Opcional) Al Chrome: menú ⋮ → **Instal·la MCbutxaca**, per tenir-lo com una app amb icona.
 
-Linux / Mac: dins la carpeta, executa `python3 -m http.server 8000 --bind 127.0.0.1` i obre `http://localhost:8000/`.
+Linux / Mac: dins la carpeta, executa `python3 mcsync.py --app` (s'obre `http://localhost:8770/`).
 
 ### Instal·lació en local a Android
 1. Copia la carpeta `MCbutxaca` al mòbil, a **`Download/MCbutxaca`** (cable USB, FTP…). Ha d'incloure la subcarpeta `leaflet`.
@@ -74,12 +74,12 @@ Linux / Mac: dins la carpeta, executa `python3 -m http.server 8000 --bind 127.0.
 ### Instalación en local en PC (Windows)
 1. Instala **Python 3** desde python.org (marca "Add Python to PATH").
 2. Descomprime el zip. Queda una carpeta `MCbutxaca`.
-3. Haz doble clic en **`MCbutxaca.bat`**. Se abre el navegador en `http://localhost:8000/`.
+3. Haz doble clic en **`MCbutxaca.bat`**. Se abre el navegador en `http://localhost:8770/` (el programa `mcsync.py` sirve la app y, si quieres, la sincronización con el móvil).
    - No cierres la ventana negra mientras uses la app: es el servidor.
 4. Pulsa **Connecta**, elige tu nodo en la lista y acepta.
 5. (Opcional) En Chrome: menú ⋮ → **Instalar MCbutxaca**, para tenerlo como una app con icono.
 
-Linux / Mac: dentro de la carpeta, ejecuta `python3 -m http.server 8000 --bind 127.0.0.1` y abre `http://localhost:8000/`.
+Linux / Mac: dentro de la carpeta, ejecuta `python3 mcsync.py --app` (se abre `http://localhost:8770/`).
 
 ### Instalación en local en Android
 1. Copia la carpeta `MCbutxaca` al móvil, en **`Download/MCbutxaca`** (cable USB, FTP…). Debe incluir la subcarpeta `leaflet`.

@@ -7,7 +7,7 @@ import Packet from "@liamcottle/meshcore.js/src/packet.js";
 import { ecb } from "@noble/ciphers/aes";
 import { sha256 } from "@noble/hashes/sha256";
 
-const VERSION = "2.18";
+const VERSION = "2.19";
 const $ = (id) => document.getElementById(id);
 const hex = (b, n) => Array.from(b.slice(0, n ?? b.length)).map((x) => x.toString(16).padStart(2, "0")).join("");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -29,6 +29,11 @@ const S = {
   draining: false, manualDisc: false,
   echoes: [],                          // missatges de canal enviats esperant repeticions
   rxlog: false,                        // el node ens envia el registre de paquets rebuts?
+  split: load("mcb_split", null),      // conversa de la meitat dreta (PC)
+  prevOpen: null, scrollPos: {},       // per al boto ⇄ (ultima conversa)
+  battH: load("mcb_batt", {}),         // { node(hex6): [[t, mV], ...] }
+  battR: load("mcb_batt_reset", {}),   // { node: t del darrer reinici }
+  battN: load("mcb_batt_names", {}),   // { node: nom }
 };
 
 function load(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } }
@@ -359,7 +364,8 @@ function menuMsg(e, key, i) {
     if (c) items = items.concat(["-"], contactItems(c, true));
   } else if (!x.me) {
     const c = S.contacts.find((cc) => cc.advName === x.from);
-    items.push({ t: "↩️ Respon (@" + esc(x.from) + ")", f: () => { $("msgin").value = "@[" + x.from + "] "; $("msgin").focus(); updCount(); } });
+    items.push({ t: "↩️ Respon (@" + esc(x.from) + ")", f: () => { const two = splitOn() && keyOf(S.split) === key && !(S.view === "conv" && S.open && keyOf(S.open) === key);
+      const inp = $(two ? "msgin2" : "msgin"); inp.value = "@[" + x.from + "] "; inp.focus(); (two ? updCount2 : updCount)(); } });
     if (c) {
       items.push({ t: "💬 Missatge privat a " + esc(x.from), f: () => go("conv", { kind: "dm", id: hex(c.publicKey, 6) }) });
       items.push({ t: "🛰 Trace per la ruta de " + esc(x.from), dis: !S.connected || !contactPath(c)?.hops.length, f: () => traceRoute(c) });
@@ -411,6 +417,7 @@ function wire(conn) {
       await refreshAll();
       await drainMessages();
       try { localStorage.setItem("mcb_devname", S.device?.name || ""); } catch (e) {}
+      recordBatt(true);
       setTimeout(() => autoSync("connect"), 2500);
       if (!S._restored) {   // en tornar d'un reinici (el Xiaomi tanca el Chrome), torna on eres
         S._restored = true;
@@ -468,8 +475,57 @@ async function refreshAll() {
   try { S.allCh = await S.conn.getChannels(); S.channels = S.allCh.filter((c) => c.name && c.name.trim()); } catch (e) {}
   await refreshBattery();
 }
-async function refreshBattery() {
-  try { S.battMv = (await S.conn.getBatteryVoltage()).batteryMilliVolts; } catch (e) {}
+async function refreshBattery(force) {
+  try { S.battMv = (await S.conn.getBatteryVoltage()).batteryMilliVolts; recordBatt(force); } catch (e) {}
+}
+// ---------------------------------------------------------------- historial de bateria (nomes mentre hi ha connexio)
+const battIv = () => +(localStorage.getItem("mcb_batt_iv") || 120);   // minuts entre mesures
+const selfKey = () => (S.self ? hex(S.self.publicKey, 6) : null);
+function recordBatt(force) {
+  const k = selfKey(); if (!k || !S.battMv) return;
+  const arr = (S.battH[k] ||= []), last = arr[arr.length - 1], t = now();
+  if (last && t - last[0] < (force ? 600 : battIv() * 60 - 30)) return;
+  arr.push([t, S.battMv]); if (arr.length > 5000) arr.splice(0, arr.length - 5000);
+  S.battN[k] = S.self.name; save("mcb_batt", S.battH); save("mcb_batt_names", S.battN);
+}
+function mergeBatt(rH, rR, rN) {
+  for (const [k, t] of Object.entries(rR || {})) if (t > (S.battR[k] || 0)) S.battR[k] = t;
+  for (const [k, arr] of Object.entries(rH || {})) {
+    const cur = (S.battH[k] ||= []), seen = new Set(cur.map((x) => x[0]));
+    for (const x of arr || []) if (Array.isArray(x) && !seen.has(x[0])) { seen.add(x[0]); cur.push(x); }
+  }
+  for (const k of Object.keys(S.battH)) {
+    const r = S.battR[k] || 0;
+    S.battH[k] = S.battH[k].filter((x) => x[0] > r).sort((a, b) => a[0] - b[0]).slice(-5000);
+  }
+  Object.assign(S.battN, rN || {});
+  save("mcb_batt", S.battH); save("mcb_batt_reset", S.battR); save("mcb_batt_names", S.battN);
+}
+function battChart(arr, days) {
+  const W = 640, H = 220, L = 40, R = 10, T = 10, B = 30, t1 = now();
+  let t0 = days ? t1 - days * 86400 : (arr[0]?.[0] || t1 - 86400);
+  if (t1 - t0 < 3600) t0 = t1 - 3600;
+  const pts = arr.filter((x) => x[0] >= t0);
+  if (!pts.length) return `<p class="dim small">Cap mesura en aquest període.</p>`;
+  const vmin = 3.0, vmax = 4.3;
+  const X = (t) => L + ((t - t0) / (t1 - t0)) * (W - L - R), Y = (v) => T + (1 - (Math.min(vmax, Math.max(vmin, v)) - vmin) / (vmax - vmin)) * (H - T - B);
+  let g = "";
+  for (const v of [3.2, 3.4, 3.6, 3.8, 4.0, 4.2]) g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" class="${v === 3.4 ? "low" : "grid"}"/><text x="${L - 4}" y="${Y(v) + 4}" text-anchor="end">${v.toFixed(1)}</text>`;
+  const d0 = new Date(t0 * 1000); d0.setHours(24, 0, 0, 0);
+  const span = (t1 - t0) / 86400, step = span > 20 ? 7 : span > 8 ? 2 : 1;
+  for (let d = new Date(d0), i = 0; d.getTime() / 1000 < t1; d.setDate(d.getDate() + 1), i++) {
+    const x = X(d.getTime() / 1000); g += `<line x1="${x}" x2="${x}" y1="${T}" y2="${H - B}" class="day"/>`;
+    if (i % step === 0) g += `<text x="${x + 3}" y="${H - B + 16}">${d.getDate()}/${d.getMonth() + 1}</text>`;
+  }
+  const gap = Math.max(battIv() * 60 * 1.6, 3600);
+  let path = "", prev = null, dots = "";
+  for (const [t, mv] of pts) {
+    const x = X(t).toFixed(1), y = Y(mv / 1000).toFixed(1);
+    path += (prev == null || t - prev > gap ? "M" : "L") + x + " " + y; prev = t;
+    const dt = new Date(t * 1000);
+    dots += `<circle cx="${x}" cy="${y}" r="2.6"><title>${dt.getDate()}/${dt.getMonth() + 1} ${hhmm(t)} · ${(mv / 1000).toFixed(2)} V · ${pctTxt(mv / 1000)}</title></circle>`;
+  }
+  return `<svg class="bchart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${g}<path d="${path}"/>${dots}</svg>`;
 }
 
 function setStatus(t) { $("status").textContent = t; $("status").className = S.connected ? "on" : ""; }
@@ -485,7 +541,7 @@ function pushMsg(key, m) {
   arr.push(m);
   if (S.open && keyOf(S.open) === key) S.stick = true;
   if (S.msgs[key].length > 1000) S.msgs[key].splice(0, S.msgs[key].length - 1000);
-  const isOpen = S.open && keyOf(S.open) === key && S.view === "conv";
+  const isOpen = (S.open && keyOf(S.open) === key && S.view === "conv") || (splitOn() && keyOf(S.split) === key);
   if (!m.me && !isOpen) S.unread[key] = (S.unread[key] || 0) + 1;
   persist();
   return S.msgs[key].length - 1;
@@ -654,8 +710,12 @@ function importCfg() {
   const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".json,application/json";
   inp.onchange = async () => {
     let data;
-    try { data = JSON.parse(await inp.files[0].text()); if (data.app !== "MCbutxaca" || !data.keys) throw 0; }
+    try { data = JSON.parse(await inp.files[0].text()); if (data.app !== "MCbutxaca" || !(data.keys || data.msgs)) throw 0; }
     catch (e) { toast("Aquest fitxer no és una configuració del MCbutxaca", true); return; }
+    if (!data.keys) {   // copia del mcsync (dades.json)
+      if (!confirm("Afegir aquesta còpia del mcsync?\nEls missatges s'AFEGEIXEN als d'aquest dispositiu (sense duplicats). No s'esborra res.")) return;
+      const added = syncMerge(data); render(); toast(`Importat: ${added} missatges nous afegits`); return;
+    }
     if (!confirm(`Afegir la còpia del ${String(data.date).slice(0, 10)} (v${data.version})?\nEls missatges s'AFEGEIXEN als d'aquest dispositiu (sense duplicats). No s'esborra res.`)) return;
     const K = data.keys, J = (k, d) => { try { return JSON.parse(K[k]) ?? d; } catch (e) { return d; } };
     const added = mergeMsgs(S.msgs, J("mcb_msgs", {}));
@@ -704,7 +764,7 @@ function findServer(cfg) {
 }
 function syncBlob() {
   return { app: "MCbutxaca", v: 1, msgs: S.msgs, pins: S.pins, pinsT: lwwT("mcb_pins"), favs: S.favs, favsT: lwwT("mcb_favs"),
-    hist: CONS.hist, histT: lwwT("mcb_cons_hist") };
+    hist: CONS.hist, histT: lwwT("mcb_cons_hist"), batt: S.battH, battR: S.battR, battN: S.battN };
 }
 function syncMerge(r) {
   const added = mergeMsgs(S.msgs, r.msgs || {});
@@ -712,6 +772,7 @@ function syncMerge(r) {
   take("mcb_pins", r.pins, r.pinsT, (a) => (S.pins = a));
   take("mcb_favs", r.favs, r.favsT, (a) => (S.favs = a));
   take("mcb_cons_hist", r.hist, r.histT, (a) => { CONS.hist.length = 0; CONS.hist.push(...a); });
+  mergeBatt(r.batt, r.battR, r.battN);
   persist();
   return added;
 }
@@ -907,22 +968,22 @@ function watchEcho(m, chIdx, text) {
   setTimeout(() => { S.echoes = S.echoes.filter((x) => x !== ech); }, 90000);
 }
 
-async function sendMsg() {
-  const inp = $("msgin"), text = inp.value.trim();
-  if (!text || !S.connected || !S.open) return;
-  if (utf8len(text) > maxBytes()) { toast(`Massa llarg: ${utf8len(text)} de ${maxBytes()} bytes. Escurça'l o parteix-lo en dos.`, true); return; }
-  inp.value = ""; updCount();
-  const key = keyOf(S.open), myName = S.self?.name || "Jo";
+async function sendMsg(open = S.open, inp = $("msgin"), upd = updCount) {
+  const text = inp.value.trim();
+  if (!text || !S.connected || !open) return;
+  if (utf8len(text) > maxBytes(open)) { toast(`Massa llarg: ${utf8len(text)} de ${maxBytes(open)} bytes. Escurça'l o parteix-lo en dos.`, true); return; }
+  inp.value = ""; upd();
+  const key = keyOf(open), myName = S.self?.name || "Jo";
   let m = null;   // referencia a l'objecte: els index canvien quan entren missatges o es retalla l'historial
   try {
-    if (S.open.kind === "ch") {
+    if (open.kind === "ch") {
       { const i = pushMsg(key, { t: now(), from: myName, text, me: true, st: "enviant…" }); m = S.msgs[key][i]; }
       render();
-      watchEcho(m, S.open.id, text);
-      await S.conn.sendChannelTextMessage(S.open.id, text);
+      watchEcho(m, open.id, text);
+      await S.conn.sendChannelTextMessage(open.id, text);
       if (m.st === "enviant…") m.st = "enviat, escoltant repetidors…";
     } else {
-      const c = S.contacts.find((x) => hex(x.publicKey, 6) === S.open.id);
+      const c = S.contacts.find((x) => hex(x.publicKey, 6) === open.id);
       if (!c) throw new Error("contacte no trobat");
       { const i = pushMsg(key, { t: now(), from: myName, text, me: true, st: "enviant…" }); m = S.msgs[key][i]; }
       render();
@@ -991,17 +1052,26 @@ function onTraceFrame(f) {
 
 // ---------------------------------------------------------------- vistes
 const IS_TOUCH = matchMedia("(pointer: coarse)").matches;
-function go(view, open) {
+function go(view, open, keepPos) {
+  if (S.view === "conv" && S.open) S.scrollPos[keyOf(S.open)] = $("main").scrollTop;
+  if (view === "conv" && open && S.open && S.view === "conv" && keyOf(open) !== keyOf(S.open)) S.prevOpen = S.open;
+  else if (view === "conv" && open && S.open && S.view !== "conv" && S._lastConv && keyOf(open) !== keyOf(S._lastConv)) S.prevOpen = S._lastConv;
+  if (view === "conv" && open) S._lastConv = open;
   S.view = view; if (open) S.open = open;
   try { localStorage.setItem("mcb_ui", JSON.stringify({ view, open: S.open })); } catch (e) {}
   if (view === "conv" && S.open) { S.unread[keyOf(S.open)] = 0; persist(); }
   if (view === "conv") setTimeout(updCount, 0);
   render();
-  if (view === "conv") { const mm = $("main"); mm.scrollTop = mm.scrollHeight; setTimeout(() => { mm.scrollTop = mm.scrollHeight; if (!IS_TOUCH) $("msgin")?.focus(); }, 30); }
+  if (view === "conv") {
+    const mm = $("main"), sp = keepPos ? S.scrollPos[keyOf(S.open)] : null;
+    const pos = () => (mm.scrollTop = sp != null ? sp : mm.scrollHeight);
+    pos(); setTimeout(() => { pos(); if (!IS_TOUCH) $("msgin")?.focus(); }, 30);
+  }
   else { S._jumpTop = true; render(); $("main").scrollTop = 0; }
 }
 
 function render() {
+  renderPane2();
   // capcalera
   const v = S.battMv != null ? S.battMv / 1000 : null;
   $("node").textContent = S.self?.name || "MCbutxaca";
@@ -1070,7 +1140,7 @@ function render() {
     let title = "";
     if (S.open.kind === "ch") title = String(S.channels.find((c) => c.channelIdx === S.open.id)?.name ?? S.open.id);
     else title = S.contacts.find((c) => hex(c.publicKey, 6) === S.open.id)?.advName || S.open.id;
-    m.innerHTML = `<div class="convhead"><button class="back" id="back">←</button><b>${esc(title)}</b></div>
+    m.innerHTML = `<div class="convhead"><button class="back" id="back">←</button><b class="ttl">${esc(title)}</b></div>
       <div class="convsearch"><input id="qm" class="search" placeholder="Cerca en aquesta conversa… (F3)" value="${esc(cq)}">${filt ? `<span class="dim small">${shown.length} de ${arr.length}</span>` : ""}</div>
       <div id="convlist">${shown.length ? shown.map(({ x, i }) => `<div class="msg ${x.me ? "me" : ""}" data-mi="${i}">
         ${x.me ? "" : `<b class="who" data-who="${esc(x.from)}" title="Clic o botó dret: menú de ${esc(x.from)}">${hl(x.from, filt ? cq : "")}</b>`}<div>${hl(x.text, filt ? cq : "", true)}</div>
@@ -1087,10 +1157,15 @@ function render() {
     const qm = $("qm"); qm.oninput = () => { const pos = qm.selectionStart; S.convQ = qm.value; S.jump = null; render(); const n = $("qm"); n.focus(); n.setSelectionRange(pos, pos); };
     $("back").onclick = () => go(S.open.kind === "ch" ? "canals" : "directes");
     m.querySelectorAll("[data-mi]").forEach((d) => (d.oncontextmenu = (e) => { e.preventDefault(); menuMsg(e, k, +d.dataset.mi); }));
-    m.querySelector(".convhead b").oncontextmenu = (e) => { e.preventDefault();
+    m.querySelector(".convhead b.ttl").oncontextmenu = (e) => { e.preventDefault();
       if (S.open.kind === "ch") menuChannel(e, S.open.id);
       else { const c = S.contacts.find((x) => hex(x.publicKey, 6) === S.open.id); if (c) menuContact(e, c); } };
-    m.querySelector(".convhead").insertAdjacentHTML("beforeend", `<button class="more" id="more">⋮</button>`);
+    const po = S.prevOpen && keyOf(S.prevOpen) !== k ? S.prevOpen : null;
+    m.querySelector(".convhead").insertAdjacentHTML("beforeend", (po ? `<button class="hb" id="swap" title="Torna a: ${esc(convTitle(po))}">⇄</button>` : "") +
+      (WIDE.matches ? `<button class="hb ${splitOn() ? "on" : ""}" id="splitb" title="${splitOn() ? "Tanca la meitat dreta" : "Divideix: una altra conversa a la dreta"}">◫</button>` : "") +
+      `<button class="more" id="more">⋮</button>`);
+    if (po) $("swap").onclick = () => go("conv", po, true);
+    if ($("splitb")) $("splitb").onclick = (e) => { if (splitOn()) { S.split = null; save("mcb_split", null); render(); } else pickSplit(e); };
     $("more").onclick = (e) => { const r = e.target.getBoundingClientRect(); const ev = { clientX: r.right - 220, clientY: r.bottom + 4 };
       if (S.open.kind === "ch") menuChannel(ev, S.open.id);
       else { const c = S.contacts.find((x) => hex(x.publicKey, 6) === S.open.id); if (c) menuContact(ev, c); } };
@@ -1170,6 +1245,11 @@ function render() {
       ${sc ? `<div class="kv"><span>Estat</span><b id="syncst">${esc(syncStTxt())}</b></div>` : ""}</div>
       ${sc ? `<div class="btns"><button id="b-sync">☁️ Sincronitza ara</button><button id="b-surl">➕ Afegeix adreça a mà</button><button id="b-sforget" class="warn">🔗 Oblida l'emparellament</button></div>
       <p class="dim small">Es sincronitza sol en connectar, cada 3 minuts i en sortir de l'app, quan el PC és a la mateixa xarxa. Esborrar l'historial d'un aparell no l'esborra dels altres.</p>` : ""}
+      ${battCard()}
+      <div class="card"><b>📱 Mòbil</b>
+        <label class="chk"><input type="checkbox" id="o-wake" ${load("mcb_wake", false) ? "checked" : ""}> Pantalla sempre encesa mentre l'app és oberta</label>
+        <label class="chk"><input type="checkbox" id="o-alive" ${load("mcb_alive", false) ? "checked" : ""}> Mantén l'app viva en segon pla <span class="dim">(experimental)</span></label>
+        <small class="dim">L'experimental fa sonar un so silenciós perquè Android no tanqui l'app; surt com a reproducció a les notificacions i pot aturar la música d'altres apps.</small></div>
       <p class="dim small">La configuració del node (ràdio, nom, claus, WiFi…) es fa amb l'app oficial de MeshCore.</p>
       <p class="dim small center">MCbutxaca v${VERSION}</p>`;
     $("b-batt").onclick = async () => { await refreshBattery(); render(); toast("Bateria actualitzada"); };
@@ -1181,18 +1261,109 @@ function render() {
       $("b-sync").onclick = () => doSync("manual"); $("b-surl").onclick = addSyncUrl;
       $("b-sforget").onclick = () => { if (confirm("Oblidar l'emparellament amb el PC? Els missatges d'aquest aparell no s'esborren.")) { ["mcb_sync", "mcb_sync_ok", "mcb_sync_last"].forEach((k) => localStorage.removeItem(k)); render(); } };
     }
+    wireBattCard();
+    $("o-wake").onchange = (e) => { save("mcb_wake", e.target.checked); applyWake(); };
+    $("o-alive").onchange = (e) => { save("mcb_alive", e.target.checked); applyAlive(); };
     $("b-clear").onclick = () => { if (confirm("Esborrar tots els missatges desats en aquest dispositiu?")) { S.msgs = {}; S.unread = {}; persist(); render(); } };
     ["b-batt", "b-adv0", "b-adv1", "b-ref"].forEach((id) => ($(id).disabled = !S.connected));
   }
   if (!S._jumpTop) m.scrollTop = prevTop; S._jumpTop = false;
 }
 
+// ---------------------------------------------------------------- targeta d'historial de bateria
+function battCard() {
+  const nodes = Object.keys(S.battH).filter((k) => S.battH[k].length);
+  const cur = S.battSel && S.battH[S.battSel] ? S.battSel : (selfKey() && S.battH[selfKey()] ? selfKey() : nodes[0]);
+  S.battSel = cur;
+  const days = +(localStorage.getItem("mcb_batt_days") ?? 7), arr = cur ? S.battH[cur] : [];
+  return `<div class="card"><div class="hrow"><b>🔋 Historial de bateria</b>
+    ${nodes.length > 1 ? `<select id="b-node">${nodes.map((k) => `<option value="${k}" ${k === cur ? "selected" : ""}>${esc(S.battN[k] || k)}</option>`).join("")}</select>` : `<span class="dim small">${esc(S.battN[cur] || "")}</span>`}</div>
+    <div class="qbtns">${[[1, "1 dia"], [7, "7 dies"], [30, "30 dies"], [0, "Tot"]].map(([d, t]) => `<button class="qb ${d === days ? "on" : ""}" data-bd="${d}">${t}</button>`).join("")}</div>
+    ${arr?.length ? battChart(arr, days) : `<p class="dim small">Encara no hi ha mesures. Es desen mentre el MCbutxaca està connectat al node.</p>`}
+    <div class="kv"><span>Mesura cada</span><b><select id="b-iv">${[[30, "30 min"], [60, "1 h"], [120, "2 h"], [240, "4 h"]].map(([v, t]) => `<option value="${v}" ${v === battIv() ? "selected" : ""}>${t}</option>`).join("")}</select></b></div>
+    <div class="kv"><span>Mesures</span><b>${arr?.length || 0}</b></div>
+    ${arr?.length ? `<button id="b-breset" class="qb warn">🧹 Reinicia l'historial d'aquest node</button>` : ""}
+    <small class="dim">Només es mesura mentre l'app està connectada: els forats de la gràfica són estones sense connexió. La línia vermella és 3,4 V (bateria baixa). Es sincronitza amb el PC.</small></div>`;
+}
+function wireBattCard() {
+  $("main").querySelectorAll("[data-bd]").forEach((b) => (b.onclick = () => { localStorage.setItem("mcb_batt_days", b.dataset.bd); render(); }));
+  const iv = $("b-iv"); if (iv) iv.onchange = () => { localStorage.setItem("mcb_batt_iv", iv.value); render(); };
+  const sel = $("b-node"); if (sel) sel.onchange = () => { S.battSel = sel.value; render(); };
+  const br = $("b-breset"); if (br) br.onclick = () => {
+    const k = S.battSel; if (!k || !confirm(`Esborrar l'historial de bateria de ${S.battN[k] || k}? (també del PC en sincronitzar)`)) return;
+    S.battR[k] = now(); S.battH[k] = []; save("mcb_batt", S.battH); save("mcb_batt_reset", S.battR); render();
+  };
+}
+
+// ---------------------------------------------------------------- mobil: pantalla encesa i "mantenir viva"
+let wakeLock = null, aliveAudio = null;
+async function applyWake() {
+  try {
+    if (load("mcb_wake", false) && document.visibilityState === "visible" && "wakeLock" in navigator) { if (!wakeLock) { wakeLock = await navigator.wakeLock.request("screen"); wakeLock.onrelease = () => (wakeLock = null); } }
+    else if (wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch (e) {}
+}
+function silentWav() {
+  const n = 8000, b = new ArrayBuffer(44 + n * 2), v = new DataView(b), w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 8000, true); v.setUint32(28, 16000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, n * 2, true);
+  return URL.createObjectURL(new Blob([b], { type: "audio/wav" }));
+}
+function applyAlive() {
+  if (load("mcb_alive", false)) {
+    if (!aliveAudio) { aliveAudio = new Audio(silentWav()); aliveAudio.loop = true; }
+    aliveAudio.play().then(() => {
+      try { navigator.mediaSession.metadata = new MediaMetadata({ title: "MCbutxaca", artist: S.connected ? "Connectat al node" : "Esperant connexió" }); } catch (e) {}
+    }).catch(() => {});   // sense gest de l'usuari no pot sonar: ho tornem a provar al primer toc
+  } else if (aliveAudio) { aliveAudio.pause(); }
+}
+
+// ---------------------------------------------------------------- dues converses: meitat dreta al PC
+const WIDE = matchMedia("(min-width: 900px)");
+const splitOn = () => !!(S.split && WIDE.matches);
+function convTitle(o) {
+  return o.kind === "ch" ? String(S.channels.find((c) => c.channelIdx === o.id)?.name ?? ("canal " + o.id)) : S.contacts.find((c) => hex(c.publicKey, 6) === o.id)?.advName || o.id;
+}
+function pickSplit(e) {
+  const r = (e.currentTarget || e.target).getBoundingClientRect(), cur = S.open ? keyOf(S.open) : "";
+  const items = [{ t: "Canals", dis: true }];
+  S.channels.forEach((c) => { const o = { kind: "ch", id: c.channelIdx }; if (keyOf(o) !== cur) items.push({ t: "# " + c.name, f: () => setSplit(o) }); });
+  const dms = Object.keys(S.msgs).filter((k) => k.startsWith("dm:") && k !== cur).sort((a, b) => lastAct(b) - lastAct(a)).slice(0, 12);
+  const rooms = S.contacts.filter((c) => c.type === 3).map((c) => "dm:" + hex(c.publicKey, 6)).filter((k) => k !== cur && !dms.includes(k)).slice(0, 8);
+  if (dms.length) { items.push({ t: "Directes", dis: true }); dms.forEach((k) => { const o = { kind: "dm", id: k.slice(3) }; items.push({ t: "👤 " + convTitle(o), f: () => setSplit(o) }); }); }
+  if (rooms.length) { items.push({ t: "Sales", dis: true }); rooms.forEach((k) => { const o = { kind: "dm", id: k.slice(3) }; items.push({ t: "👥 " + convTitle(o), f: () => setSplit(o) }); }); }
+  showMenu(r.right - 240, r.bottom + 4, items);
+}
+function setSplit(o) { S.split = o; save("mcb_split", o); S.unread[keyOf(o)] = 0; persist(); render(); setTimeout(() => { const l = $("p2list"); if (l) l.scrollTop = l.scrollHeight; if (!IS_TOUCH) $("msgin2")?.focus(); }, 30); }
+function msgHtml(x, i) {
+  return `<div class="msg ${x.me ? "me" : ""}" data-mi="${i}">${x.me ? "" : `<b class="who">${esc(x.from)}</b>`}<div>${hl(x.text, "", true)}</div>
+    <small>${hhmm(x.t)}${x.hops ? " · " + x.hops : ""}${x.snr != null ? " · SNR " + x.snr.toFixed(1) : ""}${x.n > 1 ? " · rebut ×" + x.n : ""}${x.st ? " · " + esc(x.st) : ""}</small></div>`;
+}
+function renderPane2() {
+  const p = $("pane2"); if (!p) return;
+  const on = splitOn(); p.hidden = !on; document.body.classList.toggle("split", on);
+  if (!on) return;
+  const k = keyOf(S.split), arr = S.msgs[k] || [], l = $("p2list");
+  const near = l.scrollHeight - l.scrollTop - l.clientHeight < 80, prev = l.scrollTop;
+  $("p2title").textContent = convTitle(S.split);
+  l.innerHTML = `<div class="p2msgs">${arr.length ? arr.map((x, i) => msgHtml(x, i)).join("") : `<p class="dim center">Encara no hi ha missatges.</p>`}</div>`;
+  l.querySelectorAll("[data-mi]").forEach((d) => (d.oncontextmenu = (e) => { e.preventDefault(); menuMsg(e, k, +d.dataset.mi); }));
+  l.scrollTop = near || S.stick2 ? l.scrollHeight : prev; S.stick2 = false;
+  S.unread[k] = 0;
+  updCount2();
+}
+function updCount2() {
+  const el = $("msgin2"); if (!el || !S.split) return;
+  const n = utf8len(el.value), mx = maxBytes(S.split);
+  $("count2").textContent = n + "/" + mx; $("count2").className = n > mx ? "bad" : "";
+}
+
 function keepScroll() {}
 // Limit real: el text xifrat d'un missatge cap en 160 bytes (10 blocs AES), incloent 5 bytes de capçalera.
 // Als canals, a més, hi va "NomDelNode: " davant del text. Comptem BYTES (accents = 2, emojis = 4).
 const utf8len = (t) => new TextEncoder().encode(t || "").length;
-function maxBytes() {
-  if (S.open?.kind === "ch") return Math.max(20, 160 - 5 - utf8len(S.self?.name || "") - 2);
+function maxBytes(open = S.open) {
+  if (open?.kind === "ch") return Math.max(20, 160 - 5 - utf8len(S.self?.name || "") - 2);
   return 155;
 }
 function updCount() {
@@ -1212,7 +1383,16 @@ window.addEventListener("DOMContentLoaded", () => {
   $("node").style.cursor = "pointer"; $("node").title = "Informació del meu node";
   $("node").onclick = $("node").oncontextmenu = (e) => { e.preventDefault(); selfInfo(); };
   document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => go(b.dataset.v)));
-  $("send").onclick = sendMsg;
+  $("send").onclick = () => sendMsg();
+  $("send2").onclick = () => { S.stick2 = true; sendMsg(S.split, $("msgin2"), updCount2); };
+  $("msgin2").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); S.stick2 = true; sendMsg(S.split, $("msgin2"), updCount2); } });
+  $("msgin2").addEventListener("input", updCount2);
+  $("p2close").onclick = () => { S.split = null; save("mcb_split", null); render(); };
+  $("p2pick").onclick = (e) => pickSplit(e);
+  WIDE.addEventListener("change", render);
+  applyWake();
+  document.addEventListener("visibilitychange", applyWake);
+  document.addEventListener("click", function once() { if (load("mcb_alive", false) && (!aliveAudio || aliveAudio.paused)) applyAlive(); }, true);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { closeMenu(); $("modal").hidden = true; }
     const q = $("q") || $("qr") || $("qc") || $("qs") || $("qm");

@@ -2,6 +2,14 @@
 
 Totes les versions són de desembre del 2026.
 
+## v2.19
+- 🔋 Historial de bateria per node, amb gràfica (1 dia, 7 dies, 30 dies, tot), mesura cada 30 min a 4 h mentre hi ha connexió, reinici i sincronització amb el PC.
+- ◫ Al PC (pantalla ampla): dues converses alhora, una a cada meitat, cadascuna amb el seu quadre d'escriure.
+- ⇄ Botó per saltar a l'última conversa i tornar, sense perdre el lloc.
+- 📂 Importa accepta també les còpies del mcsync (dades.json).
+- 📱 Opcions per al mòbil: pantalla sempre encesa i "mantén viva en segon pla" (experimental).
+- mcsync 1.1: serveix també el MCbutxaca local (http://localhost:8770/, el MCbutxaca.bat ara l'engega) i té botons i QR per emparellar les versions locals.
+
 ## v2.18
 - ☁️ Sincronització amb el PC per xarxa local, sense internet: el programa `mcsync.py` (al PC) guarda una còpia i cada aparell hi fusiona els seus missatges sense duplicats.
 - Emparellament amb un codi QR; l'app recorda les adreces del PC (casa, punt d'accés del mòbil…) i prova totes.

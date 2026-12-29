@@ -4,6 +4,7 @@ mcsync.py - servidor de sincronitzacio del MCbutxaca al PC (xarxa local, sense i
 B61 · WhatsApp @Josep1958 · Llicencia MIT
 
   python mcsync.py            engega el servidor i obre la pagina amb el QR per emparellar el mobil
+  python mcsync.py --app      engega el servidor i obre el MCbutxaca local (http://localhost:8770/)
   python mcsync.py --inici    l'afegeix a l'inici de Windows (s'engega sol, sense finestra)
   python mcsync.py --treu     el treu de l'inici de Windows
   python mcsync.py --qr       obre la pagina del QR (si el servidor ja corre)
@@ -11,10 +12,10 @@ B61 · WhatsApp @Josep1958 · Llicencia MIT
 Guarda les dades a la carpeta "mcsync_dades", al costat d'aquest fitxer (amb copies de seguretat).
 Inclou qrcode-generator (c) Kazuhiko Arase, llicencia MIT.
 """
-import base64, hashlib, hmac, json, os, secrets, socket, sys, time, webbrowser
+import base64, hashlib, hmac, json, mimetypes, os, secrets, socket, sys, time, webbrowser
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
-VERSIO = "1.0"
+VERSIO = "1.1"
 PORT = 8770
 APP_URL = "https://jdachs.github.io/MCbutxaca/"
 MAX_BYTES = 20 * 1024 * 1024
@@ -115,9 +116,31 @@ def desa(b):
     os.replace(tmp, DADES)
 
 
-def sync_link(urls):
+def sync_link(urls, base=APP_URL):
     j = json.dumps({"u": urls, "t": TOKEN, "h": HOST}, separators=(",", ":")).encode()
-    return APP_URL + "#sync=" + base64.urlsafe_b64encode(j).decode().rstrip("=")
+    return base + "#sync=" + base64.urlsafe_b64encode(j).decode().rstrip("=")
+
+
+# fitxers del MCbutxaca local (si mcsync.py es a la mateixa carpeta que index.html)
+TIPUS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+         ".json": "application/json", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon",
+         ".md": "text/plain; charset=utf-8", ".txt": "text/plain; charset=utf-8"}
+TE_APP = os.path.exists(os.path.join(DIR, "index.html"))
+
+
+def fitxer_app(path):
+    rel = path.lstrip("/") or "index.html"
+    if rel.endswith("/"):
+        rel += "index.html"
+    full = os.path.realpath(os.path.join(DIR, rel))
+    base = os.path.realpath(DIR)
+    nom = os.path.basename(full).lower()
+    if not full.startswith(base + os.sep) or nom.startswith("mcsync") or "mcsync_dades" in full:
+        return None, None
+    ext = os.path.splitext(full)[1].lower()
+    if ext not in TIPUS or not os.path.isfile(full):
+        return None, None
+    return full, TIPUS[ext]
 
 
 QRJS = base64.b64decode("""
@@ -410,18 +433,22 @@ PVAoKSl9KShmdW5jdGlvbigpe3JldHVybiBxcmNvZGV9KTsK
 
 PAGINA = """<!doctype html><html lang="ca"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>mcsync · emparellar</title>
-<style>:root{color-scheme:dark}body{font:16px system-ui;background:#111;color:#ddd;margin:0;padding:24px;max-width:720px}
+<style>#qr2{background:#fff;padding:10px;display:inline-block;border-radius:8px}summary{cursor:pointer;margin:12px 0 6px}:root{color-scheme:dark}body{font:16px system-ui;background:#111;color:#ddd;margin:0;padding:24px;max-width:720px}
 h1{font-size:22px}#qr{background:#fff;padding:14px;display:inline-block;border-radius:10px}code{background:#222;padding:2px 6px;border-radius:5px}
 a.b{display:inline-block;background:#2d6cdf;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;margin:6px 0}.dim{color:#999;font-size:14px}</style></head><body>
 <h1>📡 mcsync · %HOST%</h1>
 <p><b>Mòbil:</b> obre la càmera i escaneja aquest codi. S'obrirà el MCbutxaca ja emparellat; després, a <b>Node → ☁️ Sincronitza ara</b>.</p>
 <div id="qr"></div>
 <p class="dim">Adreces d'aquest PC: %IPS%<br>Si el mòbil no troba el PC en una xarxa nova, torna a escanejar el codi (recarrega aquesta pàgina perquè agafi la IP nova).</p>
-<p><b>Aquest PC:</b> per sincronitzar també el MCbutxaca del PC, obre'l des d'aquí (només cal la primera vegada):<br>
-<a class="b" href="%PCLINK%">💻 Emparella el MCbutxaca d'aquest PC</a></p>
+<p><b>Aquest PC:</b> per sincronitzar també el MCbutxaca del PC, obre'l des d'aquí (només cal la primera vegada per a cada versió):<br>
+<a class="b" href="%PCLINK%">💻 Emparella el MCbutxaca web d'aquest PC (github.io)</a><br>
+%PCLOCAL%</p>
+<details><summary><b>Versió local del mòbil</b> (Simple HTTP Server, port 8080)</summary>
+<p class="dim">Si al mòbil fas servir la versió local (http://localhost:8080), escaneja aquest altre codi:</p><div id="qr2"></div></details>
 <p class="dim">Dades: <code>%DIR%</code> · mcsync v%VER% · no comparteixis aquest codi: porta la clau.</p>
 <script>%QRJS%
-var q=qrcode(0,"M");q.addData(%LINK%);q.make();document.getElementById("qr").innerHTML=q.createSvgTag({cellSize:6,margin:2});</script>
+function dq(id,t,c){var q=qrcode(0,"M");q.addData(t);q.make();document.getElementById(id).innerHTML=q.createSvgTag({cellSize:c,margin:2});}
+dq("qr",%LINK%,6);dq("qr2",%LINK2%,4);</script>
 </body></html>"""
 
 
@@ -471,14 +498,22 @@ class H(BaseHTTPRequestHandler):
             if self.headers.get("If-None-Match") == et:
                 return self.envia(304, extra={"ETag": et})
             return self.envia(200, b, extra={"ETag": et})
-        if p in ("/", "/emparella"):
+        if p == "/emparella" or (p == "/" and not TE_APP):
             if not self.local():
                 return self.envia(403, "Només des del mateix PC".encode(), "text/plain; charset=utf-8")
             ll = ["http://%s:%d" % (ip, PORT) for ip in ips()]
             html = (PAGINA.replace("%HOST%", HOST).replace("%IPS%", ", ".join("<code>%s</code>" % u for u in ll) or "(cap xarxa)")
                     .replace("%PCLINK%", sync_link(["http://127.0.0.1:%d" % PORT])).replace("%DIR%", DADES_DIR)
-                    .replace("%VER%", VERSIO).replace("%LINK%", json.dumps(sync_link(ll))).replace("%QRJS%", QRJS))
+                    .replace("%VER%", VERSIO).replace("%LINK2%", json.dumps(sync_link(ll, "http://localhost:8080/")))
+                    .replace("%PCLOCAL%", ('<a class="b" href="%s">🏠 Emparella el MCbutxaca local d\'aquest PC (localhost)</a>' % sync_link(["http://localhost:%d" % PORT], "http://localhost:%d/" % PORT)) if TE_APP
+                             else '<span class="dim">(per a la versió local, posa mcsync.py dins la carpeta del MCbutxaca)</span>')
+                    .replace("%LINK%", json.dumps(sync_link(ll))).replace("%QRJS%", QRJS))
             return self.envia(200, html.encode("utf-8"), "text/html; charset=utf-8")
+        if TE_APP and self.local():
+            full, ctype = fitxer_app(p)
+            if full:
+                with open(full, "rb") as f:
+                    return self.envia(200, f.read(), ctype)
         self.envia(404, b'{"error":"no"}')
 
     def do_PUT(self):
@@ -536,7 +571,7 @@ def main():
     if "--treu" in a:
         return inici(False)
     silenci = "--silenci" in a
-    pag = "http://127.0.0.1:%d/emparella" % PORT
+    pag = ("http://localhost:%d/" % PORT) if ("--app" in a and TE_APP) else ("http://127.0.0.1:%d/emparella" % PORT)
     try:
         srv = ThreadingHTTPServer(("0.0.0.0", PORT), H)
     except OSError:
@@ -545,10 +580,12 @@ def main():
             webbrowser.open(pag)
         return
     log("mcsync v%s · %s · port %d · dades a %s" % (VERSIO, HOST, PORT, DADES_DIR))
+    if TE_APP:
+        log("  MCbutxaca local: http://localhost:%d/" % PORT)
     for ip in ips():
         log("  http://%s:%d" % (ip, PORT))
     if not silenci:
-        print("\nPàgina per emparellar:", pag)
+        print("\nPàgina per emparellar: http://127.0.0.1:%d/emparella" % PORT)
         print("No facis clic dins d'aquesta finestra (Windows la congela). Ctrl+C per aturar.\n")
         webbrowser.open(pag)
     try:
