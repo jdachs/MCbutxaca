@@ -2,6 +2,9 @@
 
 Totes les versions són de desembre del 2026.
 
+## v2.21
+- El botó de dalt diu **«Connectant…»** en vermell mentre busca o connecta el node, i no es pot prémer fins que acaba. Quan ja és connectat, canvia a «Desconnecta» al moment.
+
 ## v2.20
 - 📻 **Connecta intel·ligent:** si un node conegut és lliure a l'abast, connecta directament; si n'hi ha diversos, pregunta; si no en troba cap, s'atura. Botó **🔍 Cercar node nou**.
 - ☁️ **Sincronització gairebé instantània** amb el PC: cada missatge es puja al moment i l'altre aparell el rep en un parell de segons (cal **mcsync 1.2**).

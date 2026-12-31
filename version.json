@@ -1,6 +1,6 @@
 {
-  "version": "2.20",
+  "version": "2.21",
   "date": "2026-12-31",
-  "notes": "Connexió intel·ligent, sincronització instantània, separadors de dia, menú 📎 (enganxa i fotos), consola a la dreta al PC i més.",
+  "notes": "El botó de dalt diu «Connectant…» en vermell mentre connecta.",
   "zip": "https://github.com/jdachs/MCbutxaca/archive/refs/heads/main.zip"
 }

@@ -7,7 +7,7 @@ import Packet from "@liamcottle/meshcore.js/src/packet.js";
 import { ecb } from "@noble/ciphers/aes";
 import { sha256 } from "@noble/hashes/sha256";
 
-const VERSION = "2.20";
+const VERSION = "2.21";
 const $ = (id) => document.getElementById(id);
 const hex = (b, n) => Array.from(b.slice(0, n ?? b.length)).map((x) => x.toString(16).padStart(2, "0")).join("");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -600,7 +600,14 @@ function battChart(arr, days) {
   return `<svg class="bchart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${g}<path d="${path}"/>${dots}</svg>`;
 }
 
-function setStatus(t) { $("status").textContent = t; $("status").className = S.connected ? "on" : ""; }
+function setStatus(t) { $("status").textContent = t; $("status").className = S.connected ? "on" : ""; updConnBtn(); }
+// botó de dalt: mentre busca o connecta diu "Connectant…" en vermell i no es pot prémer (no talla la connexió a mig fer)
+function updConnBtn() {
+  const b = $("connbtn"); if (!b) return;
+  const busy = !S.connected && /^(Buscant|Connectant|Reconnectant)/.test($("status").textContent);
+  b.classList.toggle("busy", busy); b.disabled = busy;
+  b.textContent = busy ? "Connectant…" : S.connected ? "Desconnecta" : (S.device ? "Reconnecta" : "Connecta");
+}
 
 // ---------------------------------------------------------------- missatges
 function pushMsg(key, m) {
@@ -1300,7 +1307,7 @@ function render() {
   const v = S.battMv != null ? S.battMv / 1000 : null;
   $("node").textContent = S.self?.name || "MCbutxaca";
   $("batt").innerHTML = v != null ? `🔋 ${battPct(v)}% <small>${v.toFixed(2)} V</small>` : "";
-  $("connbtn").textContent = S.connected ? "Desconnecta" : (S.device ? "Reconnecta" : "Connecta");
+  updConnBtn();
   document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.v === S.view || (S.view === "conv" && b.dataset.v === (S.open?.kind === "ch" ? "canals" : "directes"))));
   const totCh = Object.entries(S.unread).filter(([k, n]) => k.startsWith("ch:") && n).reduce((a, [, n]) => a + n, 0);
   const totDm = Object.entries(S.unread).filter(([k, n]) => k.startsWith("dm:") && n).reduce((a, [, n]) => a + n, 0);
