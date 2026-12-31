@@ -13,9 +13,10 @@ Guarda les dades a la carpeta "mcsync_dades", al costat d'aquest fitxer (amb cop
 Inclou qrcode-generator (c) Kazuhiko Arase, llicencia MIT.
 """
 import base64, hashlib, hmac, json, mimetypes, os, secrets, socket, sys, time, webbrowser
+import threading, urllib.parse
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
-VERSIO = "1.1"
+VERSIO = "1.2"
 PORT = 8770
 APP_URL = "https://jdachs.github.io/MCbutxaca/"
 MAX_BYTES = 20 * 1024 * 1024
@@ -83,6 +84,12 @@ def ips():
         res.append(ip)
     rank = lambda ip: 0 if ip == res[0] else 1 if ip.startswith(("192.168.", "10.")) else 2
     return sorted(res, key=rank)
+
+
+# avis instantani: /espera queda obert fins que les dades canvien (o 25 s)
+CANVI = threading.Condition()
+ESTAT = {"etag": None}
+BLOC = threading.Lock()
 
 
 def etag_of(b):
@@ -498,6 +505,19 @@ class H(BaseHTTPRequestHandler):
             if self.headers.get("If-None-Match") == et:
                 return self.envia(304, extra={"ETag": et})
             return self.envia(200, b, extra={"ETag": et})
+        if p == "/espera":
+            if not self.autoritzat():
+                return self.envia(401, b'{"error":"clau"}')
+            q = urllib.parse.parse_qs(self.path.partition("?")[2])
+            vist = (q.get("e") or [""])[0]
+            with CANVI:
+                if ESTAT["etag"] is None:
+                    ESTAT["etag"] = etag_of(llegeix())
+                fi = time.time() + 25
+                while ESTAT["etag"] == vist and time.time() < fi:
+                    CANVI.wait(fi - time.time())
+                et = ESTAT["etag"]
+            return self.envia(200, json.dumps({"etag": et, "canvi": et != vist}).encode(), extra={"ETag": et})
         if p == "/emparella" or (p == "/" and not TE_APP):
             if not self.local():
                 return self.envia(403, "Només des del mateix PC".encode(), "text/plain; charset=utf-8")
@@ -529,12 +549,16 @@ class H(BaseHTTPRequestHandler):
             json.loads(b)
         except Exception:
             return self.envia(400, b'{"error":"json"}')
-        actual = etag_of(llegeix())
-        im = self.headers.get("If-Match")
-        if im and im != "*" and im != actual:
-            return self.envia(412, b'{"error":"canviat"}', extra={"ETag": actual})
-        desa(b)
-        et = etag_of(b)
+        with BLOC:
+            actual = etag_of(llegeix())
+            im = self.headers.get("If-Match")
+            if im and im != "*" and im != actual:
+                return self.envia(412, b'{"error":"canviat"}', extra={"ETag": actual})
+            desa(b)
+            et = etag_of(b)
+        with CANVI:
+            ESTAT["etag"] = et
+            CANVI.notify_all()
         log("desat %d kB des de %s" % (len(b) // 1024, self.client_address[0]))
         self.envia(200, b'{"ok":true}', extra={"ETag": et})
 

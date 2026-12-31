@@ -7,7 +7,7 @@ import Packet from "@liamcottle/meshcore.js/src/packet.js";
 import { ecb } from "@noble/ciphers/aes";
 import { sha256 } from "@noble/hashes/sha256";
 
-const VERSION = "2.19";
+const VERSION = "2.20";
 const $ = (id) => document.getElementById(id);
 const hex = (b, n) => Array.from(b.slice(0, n ?? b.length)).map((x) => x.toString(16).padStart(2, "0")).join("");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -55,6 +55,25 @@ function battPct(v) {
 }
 function snrCls(v) { return v >= 5 ? "g" : v >= 0 ? "y" : v >= -5 ? "o" : "r"; }
 function pill(v) { return `<span class="pill ${snrCls(v)}">${v > 0 ? "+" : ""}${v.toFixed(2)} dB</span>`; }
+// hora que es mostra: la de recepció (rt); si l'emissor té el rellotge desajustat, avís ⏱
+const tShow = (x) => x.rt || x.t || 0;
+function clkWarn(x) {
+  if (x.me || !x.rt || !x.t) return "";
+  const d = x.t - x.rt; if (Math.abs(d) < 300) return "";
+  const a = Math.abs(d), h = Math.floor(a / 3600), mi = Math.round((a % 3600) / 60);
+  const dt = new Date(x.t * 1000).toLocaleString("ca-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const tx = (a >= 86400 * 2 ? Math.round(a / 86400) + " dies" : (h ? h + " h " : "") + mi + " min") + (d > 0 ? " avançat" : " endarrerit");
+  return ` <span class="clk" title="Rellotge de l'emissor desajustat: diu ${esc(dt)} (${tx}). Es mostra l'hora en què l'has rebut.">⏱</span>`;
+}
+const dayKey = (t) => { const d = new Date(t * 1000); return d.getFullYear() * 10000 + d.getMonth() * 100 + d.getDate(); };
+function dayLabel(t) {
+  const k = dayKey(t), td = new Date(); const kt = dayKey(td / 1000), ky = dayKey(td / 1000 - 86400);
+  if (k === kt) return "Avui"; if (k === ky) return "Ahir";
+  const d = new Date(t * 1000), o = { weekday: "long", day: "numeric", month: "long" };
+  if (d.getFullYear() !== td.getFullYear()) o.year = "numeric";
+  return d.toLocaleDateString("ca-ES", o);
+}
+const daySep = (prev, x) => (!prev || dayKey(tShow(prev)) !== dayKey(tShow(x)) ? `<div class="daysep">${esc(dayLabel(tShow(x)))}</div>` : "");
 function hhmm(ts) { const d = new Date(ts * 1000); return d.toLocaleTimeString("ca-ES", { hour: "2-digit", minute: "2-digit" }); }
 function ago(ts) {
   if (!ts) return "—"; const s = now() - ts;
@@ -66,9 +85,9 @@ function hopsTxt(pathLen) {
   const n = Packet.extractPathHashCount(pathLen);
   return n === 0 ? "0 salts" : n + (n === 1 ? " salt" : " salts");
 }
-function toast(t, bad) {
+function toast(t, bad, ms) {
   const el = $("toast"); el.textContent = t; el.className = "show" + (bad ? " bad" : "");
-  clearTimeout(toast._t); toast._t = setTimeout(() => (el.className = ""), 3500);
+  clearTimeout(toast._t); toast._t = setTimeout(() => (el.className = ""), ms || 3500);
 }
 function contactByPrefix(prefix) {
   return S.contacts.find((c) => hex(c.publicKey, prefix.length) === hex(prefix));
@@ -381,19 +400,72 @@ function menuMsg(e, key, i) {
 }
 
 // ---------------------------------------------------------------- connexio
+// Connecta: mira els nodes que el navegador ja coneix. Un de lliure a l'abast → directe; diversos → pregunta;
+// cap → s'atura (no busca més fins que tornis a prémer). "Cercar node nou" obre el selector del Chrome.
 async function connect() {
   S.manualDisc = false;
   if (!navigator.bluetooth) { toast("Aquest navegador no té Web Bluetooth. Fes servir Chrome.", true); return; }
+  let known = [];
+  try { if (navigator.bluetooth.getDevices) known = (await navigator.bluetooth.getDevices()).filter((d) => d.name); } catch (e) {}
+  if (!known.length) return newNode();
+  const last = localStorage.getItem("mcb_devname");
+  known.sort((a, b) => (b.name === last) - (a.name === last));
+  setStatus("Buscant nodes coneguts…");
+  const avail = await scanKnown(known, 4000);           // null: el navegador no sap escoltar adverts
+  if (S.connected) return;
+  if (avail && !avail.length) { setStatus("Desconnectat"); return chooseNode([], known); }
+  const list = avail || known;
+  if (list.length === 1) return connectTo(list[0]);
+  setStatus("Desconnectat"); chooseNode(list, known, !avail);
+}
+async function scanKnown(known, ms) {
+  if (typeof known[0].watchAdvertisements !== "function") return null;
+  const seen = new Set(), ac = new AbortController(), hs = [];
+  let ok = 0;
+  await Promise.all(known.map(async (d) => {
+    const h = () => seen.add(d); d.addEventListener("advertisementreceived", h); hs.push([d, h]);
+    try { await d.watchAdvertisements({ signal: ac.signal }); ok++; } catch (e) {}
+  }));
+  if (!ok) { hs.forEach(([d, h]) => d.removeEventListener("advertisementreceived", h)); return null; }
+  for (let t = 0; t < ms && seen.size < known.length; t += 250) await new Promise((r) => setTimeout(r, 250));
+  ac.abort(); hs.forEach(([d, h]) => d.removeEventListener("advertisementreceived", h));
+  return known.filter((d) => seen.has(d));
+}
+function connectTo(d) {
+  $("modal").hidden = true;
+  S.device = d; S.manualDisc = false; setStatus("Connectant a " + d.name + "…");
+  try { wire(new WebBleConnection(d)); } catch (e) {}
+  clearTimeout(S._ct);
+  S._ct = setTimeout(() => {
+    if (S.connected || S.device !== d) return;
+    S.manualDisc = true; clearTimeout(recT); try { S.conn?.close(); } catch (e) {}
+    setStatus("Desconnectat"); toast(d.name + " no respon: és fora d'abast o connectat a un altre aparell.", true, 6000);
+  }, 15000);
+}
+async function newNode() {
+  $("modal").hidden = true;
   try {
     setStatus("Buscant…");
-    const conn = S.device ? new WebBleConnection(S.device) : await WebBleConnection.open();
+    const conn = await WebBleConnection.open();
     if (!conn) { setStatus("Desconnectat"); return; }
-    S.device = conn.bleDevice;
+    S.device = conn.bleDevice; S.manualDisc = false;
     wire(conn);
   } catch (e) {
     setStatus("Desconnectat");
     if (e && e.name !== "NotFoundError") toast("No s'ha pogut connectar: " + (e.message || e), true);
   }
+}
+function chooseNode(list, known, unsure) {
+  const last = localStorage.getItem("mcb_devname");
+  const box = modal("📻 Connecta a un node", `
+    ${list.length ? `<p class="dim small">${unsure ? "Nodes que ja coneixes (no puc saber quins són a l'abast):" : "Nodes coneguts a l'abast i lliures:"}</p>
+      <div class="btns col">${list.map((d, i) => `<button data-n="${i}">📻 ${esc(d.name)}${d.name === last ? ` <span class="dim">· l'últim</span>` : ""}</button>`).join("")}</div>`
+    : `<p>No trobo cap dels teus ${known.length} node${known.length > 1 ? "s" : ""} coneguts a l'abast i lliures.</p>
+      <p class="dim small">Pot ser que estigui apagat, massa lluny o connectat a un altre mòbil o PC.</p>`}
+    <div class="btns">${list.length ? "" : `<button id="cn-retry">↻ Torna a buscar</button>`}<button id="cn-new">🔍 Cercar node nou</button></div>`);
+  box.querySelectorAll("[data-n]").forEach((b) => (b.onclick = () => connectTo(list[+b.dataset.n])));
+  if ($("cn-retry")) $("cn-retry").onclick = () => { $("modal").hidden = true; connect(); };
+  $("cn-new").onclick = () => newNode();
 }
 
 function wire(conn) {
@@ -543,7 +615,7 @@ function pushMsg(key, m) {
   if (S.msgs[key].length > 1000) S.msgs[key].splice(0, S.msgs[key].length - 1000);
   const isOpen = (S.open && keyOf(S.open) === key && S.view === "conv") || (splitOn() && keyOf(S.split) === key);
   if (!m.me && !isOpen) S.unread[key] = (S.unread[key] || 0) + 1;
-  persist();
+  persist(); syncSoon();
   return S.msgs[key].length - 1;
 }
 const offFav = (c) => !!(c && (c.flags & 1));   // estrella marcada a l'app oficial (bit 0 de flags)
@@ -551,7 +623,7 @@ const contactByKey6 = (h6) => S.contacts.find((x) => hex(x.publicKey, 6) === h6)
 const isPin = (pk) => S.pins.includes(pk) || (pk.startsWith("dm:") && offFav(contactByKey6(pk.slice(3))));
 const togglePin = (pk) => { S.pins = isPin(pk) ? S.pins.filter((x) => x !== pk) : [...S.pins, pk]; save("mcb_pins", S.pins); render(); };
 const lastAct = (k) => { const a = S.msgs[k]; if (!a || !a.length) return 0; const x = a[a.length - 1]; return x.rt || x.t || 0; };
-const keyOf = (o) => (o.kind === "ch" ? "ch:" + o.id : "dm:" + o.id);
+const keyOf = (o) => (o.kind === "ch" ? "ch:" + o.id : o.kind === "cons" ? "cons:" + o.id : "dm:" + o.id);
 
 // ---------------------------------------------------------------- consola d'administració remota (CLI per ràdio)
 const CONS = { k: null, c: null, log: {}, hist: load("mcb_cons_hist", []), hi: -1, logged: {}, wait: null };
@@ -566,6 +638,24 @@ function consPaint() {
     (CONS.wait ? `<div class="cl dimc">… esperant resposta</div>` : "");
   o.scrollTop = o.scrollHeight;
 }
+// PC (pantalla ampla): la consola s'obre a la meitat dreta i es pot llegir l'esquerra mentre s'hi treballa
+const consInPane = () => splitOn() && S.split?.kind === "cons";
+const consVisible = () => consInPane() || (!$("modal").hidden && !!$("modal").querySelector(".consbox"));
+function consBox(c, k, virt) {
+  if (!WIDE.matches) {
+    const box = modal("🖥 " + (virt ? "El meu node · " : "") + c.advName, "");
+    $("modal").querySelector(".box").classList.add("consbox");
+    return box;
+  }
+  $("modal").hidden = true;
+  const o = { kind: "cons", id: k };
+  if (S.split && keyOf(S.split) !== keyOf(o)) S.prevSplit = S.split;
+  S.split = o; save("mcb_split", null);
+  const l = $("p2list"); l.classList.add("cons"); l.dataset.cons = k; l.innerHTML = "";
+  renderPane2(true);
+  return l;
+}
+function closeConsPane() { const p = S.prevSplit; S.split = p && p.kind !== "cons" ? p : null; S.prevSplit = null; save("mcb_split", S.split); render(); }
 function consoleRecv(k, text, snr) {
   clearTimeout(CONS.wait); CONS.wait = null;
   consLine(k, "rx", addPct(String(text || "")) + (snr != null ? `   [SNR ${snr} dB]` : ""));
@@ -584,8 +674,7 @@ function openConsole(c) {
   const k = hex(c.publicKey, 6); CONS.k = k; CONS.c = c;
   const virt = isVirtual(c);
   if (virt) CONS.logged[k] = true;   // el node propi no demana login
-  const box = modal("🖥 " + (virt ? "El meu node · " : "") + c.advName, "");
-  $("modal").querySelector(".box").classList.add("consbox");
+  const box = consBox(c, k, virt);
   if (!CONS.logged[k]) {
     box.innerHTML = `<p class="dim small">Login d'administrador per ràdio. La contrasenya no es desa.</p>
       <input id="conspw" type="password" class="search" placeholder="Contrasenya d'admin" autocomplete="off" autocapitalize="none" autocorrect="off">
@@ -643,7 +732,7 @@ function openConsole(c) {
   inp.onkeydown = async (e) => {
     if (e.key === "ArrowUp") { e.preventDefault(); if (CONS.hist.length) { CONS.hi = Math.min(CONS.hi + 1, CONS.hist.length - 1); inp.value = CONS.hist[CONS.hist.length - 1 - CONS.hi]; } }
     else if (e.key === "ArrowDown") { e.preventDefault(); CONS.hi = Math.max(CONS.hi - 1, -1); inp.value = CONS.hi < 0 ? "" : CONS.hist[CONS.hist.length - 1 - CONS.hi]; }
-    else if (e.key === "Escape") { $("modal").hidden = true; }
+    else if (e.key === "Escape") { if (consInPane()) closeConsPane(); else $("modal").hidden = true; }
     else if (e.key === "Enter") {
       const cmd = inp.value.trim(); if (!cmd) return;
       inp.value = ""; CONS.hi = -1;
@@ -686,7 +775,7 @@ async function showTelemetry(c) {
 // ---------------------------------------------------------------- exportar / importar configuració
 function exportCfg() {
   const data = { app: "MCbutxaca", version: VERSION, date: new Date().toISOString(), keys: {} };
-  for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith("mcb_")) data.keys[k] = localStorage.getItem(k); }
+  for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith("mcb_") && k !== "mcb_imgbb") data.keys[k] = localStorage.getItem(k); }
   const blob = new Blob([JSON.stringify(data)], { type: "application/json" });
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
   a.download = "mcbutxaca-config-" + new Date().toISOString().slice(0, 10) + ".json"; a.click();
@@ -701,7 +790,7 @@ function mergeMsgs(dst, src) {
     const cur = dst[k] || (dst[k] = []);
     const seen = new Set(cur.map(msgKey));
     for (const m of arr) { const mk = msgKey(m); if (!seen.has(mk)) { seen.add(mk); cur.push(m); added++; } }
-    cur.sort((a, b) => (a.t || 0) - (b.t || 0));
+    cur.sort((a, b) => tShow(a) - tShow(b));
     if (cur.length > 1000) cur.splice(0, cur.length - 1000);
   }
   return added;
@@ -820,6 +909,31 @@ function syncDone(u, added, manual) {
   save("mcb_sync_last", { t: Date.now(), u, added }); SYNC.status = ""; setSyncSt("");
   if (added) render();
   if (manual) toast(added ? `☁️ Sincronitzat: ${added} missatges nous` : "☁️ Sincronitzat");
+  setTimeout(waitLoop, 100);
+}
+// sincronització gairebé instantània: puja cada missatge al moment i queda escoltant el PC (/espera, mcsync 1.2)
+function syncSoon() { if (!syncCfg() || !localStorage.getItem("mcb_sync_ok")) return; clearTimeout(SYNC.soonT); SYNC.soonT = setTimeout(() => doSync("push"), 1500); }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitLoop() {
+  if (SYNC.waiting || SYNC.noWait) return;
+  SYNC.waiting = true;
+  try {
+    for (;;) {
+      const cfg = syncCfg();
+      if (!cfg || !cfg.last || !localStorage.getItem("mcb_sync_ok") || document.visibilityState !== "visible") break;
+      try {
+        const r = await sfetch(cfg.last + "/espera?e=" + encodeURIComponent(SYNC.etag || ""), { headers: { "X-Token": cfg.token } }, 35000);
+        if (r.status === 404) { SYNC.noWait = true; break; }   // mcsync antic (1.1): queda la sincronització cada 3 minuts
+        if (!r.ok) throw 0;
+        const j = await r.json();
+        if (j.etag && j.etag !== SYNC.etag) {
+          while (SYNC.busy) await sleep(500);
+          if (j.etag !== SYNC.etag) await doSync("push");
+          if (j.etag !== SYNC.etag && SYNC.status) await sleep(10000);   // error: no insistim de seguida
+        }
+      } catch (e) { await sleep(15000); }
+    }
+  } finally { SYNC.waiting = false; }
 }
 // automatica nomes despres d'una primera sincronitzacio manual (que es quan el Chrome demana el permis de xarxa local)
 function autoSync(why) { if (syncCfg() && localStorage.getItem("mcb_sync_ok")) doSync(why); }
@@ -830,6 +944,115 @@ function addSyncUrl() {
   cfg.urls = [u, ...cfg.urls.filter((x) => x !== u)].slice(0, 12); cfg.last = u; save("mcb_sync", cfg); render(); doSync("manual");
 }
 
+// ---------------------------------------------------------------- avís de versió nova
+const IS_LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+const VER_REMOTE = "https://jdachs.github.io/MCbutxaca/version.json";
+const ZIP_URL = "https://github.com/jdachs/MCbutxaca/archive/refs/heads/main.zip";
+const vcmp = (a, b) => { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
+async function checkVersion(manual) {
+  try {
+    const r = await fetch((IS_LOCAL ? VER_REMOTE : "version.json") + "?t=" + Date.now(), { cache: "no-store" });
+    const j = await r.json();
+    if (j.version && vcmp(j.version, VERSION) > 0) { if (manual || sessionStorage.getItem("mcb_vskip") !== j.version) showNewVer(j); }
+    else if (manual) toast("✅ Ja tens l'última versió (v" + VERSION + ")");
+  } catch (e) { if (manual) toast("No s'ha pogut comprovar: sense internet?", true); }
+}
+function showNewVer(j) {
+  const b = $("newver"); b.hidden = false;
+  b.innerHTML = `<span>🆕 <b>MCbutxaca v${esc(j.version)}</b> disponible${j.notes ? `<br><small class="dim">${esc(j.notes)}</small>` : ""}</span>
+    ${IS_LOCAL ? `<button id="nv-zip">⬇️ Descarrega el zip</button>` : `<button id="nv-up">⬇️ Actualitza</button>`}<button id="nv-later">Més tard</button>`;
+  $("nv-later").onclick = () => { sessionStorage.setItem("mcb_vskip", j.version); b.hidden = true; };
+  if ($("nv-zip")) $("nv-zip").onclick = () => { window.open(j.zip || ZIP_URL, "_blank", "noopener"); toast("Descomprimeix el zip i copia els fitxers a la carpeta del MCbutxaca (substitueix-los)", false, 7000); };
+  if ($("nv-up")) $("nv-up").onclick = async () => {
+    b.innerHTML = "<span>⏳ Actualitzant… l'app es recarregarà i es tornarà a connectar sola</span>";
+    autoSync("update");
+    try { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); } catch (e) {}
+    setTimeout(() => location.reload(), 1500);
+  };
+}
+
+// ---------------------------------------------------------------- avís: una altra pestanya oberta
+const TAB = { id: Math.random().toString(36).slice(2), warned: false, bc: null };
+function tabWatch() {
+  if (!("BroadcastChannel" in window)) return;
+  TAB.bc = new BroadcastChannel("mcbutxaca");
+  TAB.bc.onmessage = (e) => {
+    const m = e.data; if (!m || m.id === TAB.id) return;
+    if (m.t === "hola") TAB.bc.postMessage({ t: "aqui", id: TAB.id });
+    if (m.t === "hola" || m.t === "aqui") tabSeen();
+  };
+  TAB.bc.postMessage({ t: "hola", id: TAB.id });
+}
+function tabSeen() {
+  if (TAB.warned || !load("mcb_tabwarn", true)) return;
+  TAB.warned = true;
+  toast("⚠️ Hi ha una altra pestanya del MCbutxaca oberta. Totes reben els missatges; per no duplicar, envia només des d'una.", true, 8000);
+}
+
+// ---------------------------------------------------------------- menú 📎: enganxa i imatges (imgbb)
+function insertAt(inp, txt, upd) {
+  const a = inp.selectionStart ?? inp.value.length, b = inp.selectionEnd ?? a;
+  const pre = inp.value.slice(0, a), post = inp.value.slice(b), sp = pre && !/\s$/.test(pre) ? " " : "";
+  inp.value = pre + sp + txt + post; const pos = (pre + sp + txt).length;
+  inp.focus(); try { inp.setSelectionRange(pos, pos); } catch (e) {}
+  upd && upd();
+}
+function attMenu(e, inp, upd) {
+  const r = e.currentTarget.getBoundingClientRect();
+  showMenu(r.left, r.top - 220, [
+    { t: "📋 Enganxa", f: async () => {
+      try { const t = (await navigator.clipboard.readText() || "").trim(); if (t) insertAt(inp, t, upd); else toast("El porta-retalls és buit"); }
+      catch (x) { toast("El navegador no deixa llegir el porta-retalls: mantén premut el quadre i tria «Enganxa»", true, 6000); } } },
+    { t: "🖼️ Imatge: puja-la i posa l'enllaç", f: () => pickImage(inp, upd) },
+    { t: "🌐 Obre una web per pujar imatges", f: () => window.open("https://postimages.org/", "_blank", "noopener") },
+    "-",
+    { t: "🔑 Clau d'imgbb" + (load("mcb_imgbb", "") ? " ✓" : "…"), f: () => imgbbKeyDlg() },
+  ]);
+}
+function imgbbKeyDlg(then) {
+  const box = modal("🔑 Clau d'imgbb", `
+    <p class="small">Per pujar fotos des del MCbutxaca i enganxar-ne l'enllaç cal una clau gratuïta d'<b>imgbb</b>:</p>
+    <ol class="small"><li>Obre <a class="lnk" href="https://api.imgbb.com/" target="_blank" rel="noopener">api.imgbb.com</a> i crea un compte (gratuït).</li>
+    <li>Prem <b>Get API key</b> i copia la clau.</li><li>Enganxa-la aquí i desa.</li></ol>
+    <input id="ik" class="search" placeholder="Clau d'API d'imgbb" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(load("mcb_imgbb", ""))}">
+    <div class="btns"><button id="ik-save">💾 Desa</button><button id="ik-del" class="warn">Esborra la clau</button></div>
+    <p class="dim small">La clau es queda només en aquest aparell (no va a l'exportació ni a la sincronització). Les fotos pujades són públiques per a qui tingui l'enllaç.</p>`);
+  $("ik-save").onclick = () => { const v = $("ik").value.trim(); if (!v) return; save("mcb_imgbb", v); $("modal").hidden = true; toast("Clau desada"); then && then(); };
+  $("ik-del").onclick = () => { localStorage.removeItem("mcb_imgbb"); $("modal").hidden = true; toast("Clau esborrada"); };
+  return box;
+}
+async function shrinkImage(file) {
+  if (/gif/i.test(file.type) || file.size < 400000) return file;
+  try {
+    const bm = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(bm.width, bm.height));
+    const cv = document.createElement("canvas"); cv.width = Math.round(bm.width * k); cv.height = Math.round(bm.height * k);
+    cv.getContext("2d").drawImage(bm, 0, 0, cv.width, cv.height);
+    return await new Promise((res) => cv.toBlob((b) => res(b || file), "image/jpeg", 0.85));
+  } catch (e) { return file; }
+}
+function pickImage(inp, upd) {
+  const key = load("mcb_imgbb", "");
+  if (!key) return imgbbKeyDlg(() => pickImage(inp, upd));
+  const fi = document.createElement("input"); fi.type = "file"; fi.accept = "image/*";
+  fi.onchange = async () => {
+    const f = fi.files[0]; if (!f) return;
+    toast("⏳ Pujant la imatge…", false, 60000);
+    const ac = new AbortController(), to = setTimeout(() => ac.abort(), 60000);
+    try {
+      const fd = new FormData(); fd.append("image", await shrinkImage(f), "foto.jpg");
+      const r = await fetch("https://api.imgbb.com/1/upload?key=" + encodeURIComponent(key), { method: "POST", body: fd, signal: ac.signal });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.success) throw new Error(j?.error?.message || "HTTP " + r.status);
+      insertAt(inp, j.data.url_viewer || j.data.url, upd);
+      toast("🖼️ Enllaç de la imatge afegit al missatge");
+    } catch (e) {
+      toast("No s'ha pogut pujar (" + (e.name === "AbortError" ? "temps esgotat" : e.message) + "). Prova «Obre una web per pujar imatges».", true, 8000);
+    } finally { clearTimeout(to); }
+  };
+  fi.click();
+}
+
 // ---------------------------------------------------------------- cerca tolerant als missatges
 const norm = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/(.)\1+/g, "$1");
 function hl(text, q, links) {
@@ -837,9 +1060,10 @@ function hl(text, q, links) {
   return String(text ?? "").split(/(\s+)/).map((w) => {
     if (!/\S/.test(w)) return esc(w);
     const vis = nq && norm(w).includes(nq) ? `<mark>${esc(w)}</mark>` : esc(w);
-    const u = links && w.match(/^([(\[«"']*)(https?:\/\/[^\s<>"]+?)([.,;:!?)\]»"']*)$/i);
+    const u = links && w.match(/^([(\[«"']*)((?:https?:\/\/|www\.)[^\s<>"]+?)([.,;:!?)\]»"']*)$/i);
     if (!u) return vis;
-    return `${esc(u[1])}<a class="lnk" href="${esc(u[2])}" target="_blank" rel="noopener noreferrer">${nq && norm(w).includes(nq) ? `<mark>${esc(u[2])}</mark>` : esc(u[2])}</a>${esc(u[3])}`;
+    const href = /^www\./i.test(u[2]) ? "https://" + u[2] : u[2];
+    return `${esc(u[1])}<a class="lnk" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${nq && norm(w).includes(nq) ? `<mark>${esc(u[2])}</mark>` : esc(u[2])}</a>${esc(u[3])}`;
   }).join("");
 }
 function msgHits(prefix, q) {
@@ -909,7 +1133,7 @@ async function drainMessages() {
       } else if (r.contactMessage) {
         const m = r.contactMessage, c = contactByPrefix(m.pubKeyPrefix);
         if (m.txtType === 1) { consoleRecv(hex(m.pubKeyPrefix, 6), m.text, m.snr); continue; }
-        if (!$("modal").hidden && CONS.k === hex(m.pubKeyPrefix, 6) && isVirtual(c)) { consoleRecv(CONS.k, m.text, null); continue; }
+        if (consVisible() && CONS.k === hex(m.pubKeyPrefix, 6) && isVirtual(c)) { consoleRecv(CONS.k, m.text, null); continue; }
         pushMsg("dm:" + hex(m.pubKeyPrefix, 6), {
           t: m.senderTimestamp || now(), from: c ? c.advName : hex(m.pubKeyPrefix, 6),
           text: m.text, hops: hopsTxt(m.pathLen), snr: m.snr,
@@ -1101,7 +1325,7 @@ function render() {
       const k = "ch:" + c.channelIdx, arr = S.msgs[k] || [], last = arr[arr.length - 1], u = S.unread[k] || 0;
       return `<button class="row" data-ch="${c.channelIdx}"><span class="ic">${isPin("chn:" + c.name) ? "⭐" : "#"}</span><span class="grow"><b>${esc(c.name)}</b>
         <small>${last ? esc(last.from + ": " + last.text) : "Sense missatges"}</small></span>
-        <span class="meta">${last ? hhmm(last.t) : ""}${u ? `<i class="u">${u}</i>` : ""}</span></button>`;
+        <span class="meta">${last ? hhmm(tShow(last)) : ""}${u ? `<i class="u">${u}</i>` : ""}</span></button>`;
     }).join("") : `<p class="dim">${fc ? "Cap canal té aquest nom." : "No hi ha canals."}</p>`) + hitsHtml(msgHits("ch:", fc), fc);
     wireHits(m, fc);
     const qc = $("qc"); qc.oninput = () => { const pos = qc.selectionStart; render(); const n = $("qc"); n.focus(); n.setSelectionRange(pos, pos); };
@@ -1122,7 +1346,7 @@ function render() {
         const arr = S.msgs[k] || [], last = arr[arr.length - 1], u = S.unread[k] || 0;
         return `<button class="row" data-dm="${hex(c.publicKey, 6)}"><span class="ic">${isPin(k) ? "⭐" : "👤"}</span><span class="grow"><b>${esc(c.advName)}</b>
           <small>${last ? esc(last.text) : "vist fa " + ago(c.lastAdvert)}</small></span>
-          <span class="meta">${last ? hhmm(last.t) : ""}${u ? `<i class="u">${u}</i>` : ""}</span></button>`;
+          <span class="meta">${last ? hhmm(tShow(last)) : ""}${u ? `<i class="u">${u}</i>` : ""}</span></button>`;
       }).join("") + hitsHtml(msgHits("dm:", f), f);
     wireHits(m, f);
     const q = $("q"); q.oninput = () => { const pos = q.selectionStart; render(); const n = $("q"); n.focus(); n.setSelectionRange(pos, pos); };
@@ -1142,9 +1366,9 @@ function render() {
     else title = S.contacts.find((c) => hex(c.publicKey, 6) === S.open.id)?.advName || S.open.id;
     m.innerHTML = `<div class="convhead"><button class="back" id="back">←</button><b class="ttl">${esc(title)}</b></div>
       <div class="convsearch"><input id="qm" class="search" placeholder="Cerca en aquesta conversa… (F3)" value="${esc(cq)}">${filt ? `<span class="dim small">${shown.length} de ${arr.length}</span>` : ""}</div>
-      <div id="convlist">${shown.length ? shown.map(({ x, i }) => `<div class="msg ${x.me ? "me" : ""}" data-mi="${i}">
+      <div id="convlist">${shown.length ? shown.map(({ x, i }, j) => `${daySep(shown[j - 1]?.x, x)}<div class="msg ${x.me ? "me" : ""}" data-mi="${i}">
         ${x.me ? "" : `<b class="who" data-who="${esc(x.from)}" title="Clic o botó dret: menú de ${esc(x.from)}">${hl(x.from, filt ? cq : "")}</b>`}<div>${hl(x.text, filt ? cq : "", true)}</div>
-        <small>${hhmm(x.t)}${x.hops ? " · " + x.hops : ""}${x.snr != null ? " · SNR " + x.snr.toFixed(1) : ""}${x.n > 1 ? " · rebut ×" + x.n : ""}${x.st ? " · " + esc(x.st) : ""}</small></div>`).join("")
+        <small>${hhmm(tShow(x))}${clkWarn(x)}${x.hops ? " · " + x.hops : ""}${x.snr != null ? " · SNR " + x.snr.toFixed(1) : ""}${x.n > 1 ? " · rebut ×" + x.n : ""}${x.st ? " · " + esc(x.st) : ""}</small></div>`).join("")
         : `<p class="dim center">${filt ? "Cap missatge coincideix." : "Encara no hi ha missatges."}</p>`}</div>`;
     m.querySelectorAll("[data-who]").forEach((w) => (w.onclick = w.oncontextmenu = (e) => {
       e.preventDefault(); e.stopPropagation();
@@ -1244,12 +1468,15 @@ function render() {
         : "Sense emparellar. Al PC, engega <code>mcsync.py</code> i escaneja amb el mòbil el QR que mostra."}</small>
       ${sc ? `<div class="kv"><span>Estat</span><b id="syncst">${esc(syncStTxt())}</b></div>` : ""}</div>
       ${sc ? `<div class="btns"><button id="b-sync">☁️ Sincronitza ara</button><button id="b-surl">➕ Afegeix adreça a mà</button><button id="b-sforget" class="warn">🔗 Oblida l'emparellament</button></div>
-      <p class="dim small">Es sincronitza sol en connectar, cada 3 minuts i en sortir de l'app, quan el PC és a la mateixa xarxa. Esborrar l'historial d'un aparell no l'esborra dels altres.</p>` : ""}
+      <p class="dim small">Es sincronitza sol en connectar, a cada missatge (amb mcsync 1.2, l'altre aparell el rep al moment), cada 3 minuts i en sortir de l'app, quan el PC és a la mateixa xarxa. Esborrar l'historial d'un aparell no l'esborra dels altres.</p>` : ""}
       ${battCard()}
       <div class="card"><b>📱 Mòbil</b>
         <label class="chk"><input type="checkbox" id="o-wake" ${load("mcb_wake", false) ? "checked" : ""}> Pantalla sempre encesa mentre l'app és oberta</label>
         <label class="chk"><input type="checkbox" id="o-alive" ${load("mcb_alive", false) ? "checked" : ""}> Mantén l'app viva en segon pla <span class="dim">(experimental)</span></label>
         <small class="dim">L'experimental fa sonar un so silenciós perquè Android no tanqui l'app; surt com a reproducció a les notificacions i pot aturar la música d'altres apps.</small></div>
+      <div class="card"><b>🧩 Altres</b>
+        <label class="chk"><input type="checkbox" id="o-tabw" ${load("mcb_tabwarn", true) ? "checked" : ""}> Avisa si hi ha una altra pestanya del MCbutxaca oberta</label>
+        <div class="btns"><button id="b-ver">🆕 Comprova si hi ha versió nova</button><button id="b-ik">🔑 Clau d'imgbb (fotos)${load("mcb_imgbb", "") ? " ✓" : ""}</button></div></div>
       <p class="dim small">La configuració del node (ràdio, nom, claus, WiFi…) es fa amb l'app oficial de MeshCore.</p>
       <p class="dim small center">MCbutxaca v${VERSION}</p>`;
     $("b-batt").onclick = async () => { await refreshBattery(); render(); toast("Bateria actualitzada"); };
@@ -1264,6 +1491,9 @@ function render() {
     wireBattCard();
     $("o-wake").onchange = (e) => { save("mcb_wake", e.target.checked); applyWake(); };
     $("o-alive").onchange = (e) => { save("mcb_alive", e.target.checked); applyAlive(); };
+    $("o-tabw").onchange = (e) => save("mcb_tabwarn", e.target.checked);
+    $("b-ver").onclick = () => checkVersion(true);
+    $("b-ik").onclick = () => imgbbKeyDlg(() => render());
     $("b-clear").onclick = () => { if (confirm("Esborrar tots els missatges desats en aquest dispositiu?")) { S.msgs = {}; S.unread = {}; persist(); render(); } };
     ["b-batt", "b-adv0", "b-adv1", "b-ref"].forEach((id) => ($(id).disabled = !S.connected));
   }
@@ -1322,6 +1552,7 @@ function applyAlive() {
 const WIDE = matchMedia("(min-width: 900px)");
 const splitOn = () => !!(S.split && WIDE.matches);
 function convTitle(o) {
+  if (o.kind === "cons") { const c = S.contacts.find((x) => hex(x.publicKey, 6) === o.id); return "🖥 " + (c && isVirtual(c) ? "El meu node · " : "") + (c?.advName || o.id); }
   return o.kind === "ch" ? String(S.channels.find((c) => c.channelIdx === o.id)?.name ?? ("canal " + o.id)) : S.contacts.find((c) => hex(c.publicKey, 6) === o.id)?.advName || o.id;
 }
 function pickSplit(e) {
@@ -1334,19 +1565,31 @@ function pickSplit(e) {
   if (rooms.length) { items.push({ t: "Sales", dis: true }); rooms.forEach((k) => { const o = { kind: "dm", id: k.slice(3) }; items.push({ t: "👥 " + convTitle(o), f: () => setSplit(o) }); }); }
   showMenu(r.right - 240, r.bottom + 4, items);
 }
-function setSplit(o) { S.split = o; save("mcb_split", o); S.unread[keyOf(o)] = 0; persist(); render(); setTimeout(() => { const l = $("p2list"); if (l) l.scrollTop = l.scrollHeight; if (!IS_TOUCH) $("msgin2")?.focus(); }, 30); }
+function setSplit(o) { if (S.split && keyOf(S.split) !== keyOf(o)) S.prevSplit = S.split; S.split = o; save("mcb_split", o); S.unread[keyOf(o)] = 0; persist(); render(); setTimeout(() => { const l = $("p2list"); if (l) l.scrollTop = l.scrollHeight; if (!IS_TOUCH) $("msgin2")?.focus(); }, 30); }
 function msgHtml(x, i) {
   return `<div class="msg ${x.me ? "me" : ""}" data-mi="${i}">${x.me ? "" : `<b class="who">${esc(x.from)}</b>`}<div>${hl(x.text, "", true)}</div>
-    <small>${hhmm(x.t)}${x.hops ? " · " + x.hops : ""}${x.snr != null ? " · SNR " + x.snr.toFixed(1) : ""}${x.n > 1 ? " · rebut ×" + x.n : ""}${x.st ? " · " + esc(x.st) : ""}</small></div>`;
+    <small>${hhmm(tShow(x))}${clkWarn(x)}${x.hops ? " · " + x.hops : ""}${x.snr != null ? " · SNR " + x.snr.toFixed(1) : ""}${x.n > 1 ? " · rebut ×" + x.n : ""}${x.st ? " · " + esc(x.st) : ""}</small></div>`;
 }
-function renderPane2() {
+function renderPane2(fromCons) {
   const p = $("pane2"); if (!p) return;
   const on = splitOn(); p.hidden = !on; document.body.classList.toggle("split", on);
   if (!on) return;
-  const k = keyOf(S.split), arr = S.msgs[k] || [], l = $("p2list");
-  const near = l.scrollHeight - l.scrollTop - l.clientHeight < 80, prev = l.scrollTop;
+  const l = $("p2list"), ps = S.prevSplit && keyOf(S.prevSplit) !== keyOf(S.split) ? S.prevSplit : null;
+  $("p2swap").hidden = !ps; if (ps) $("p2swap").title = "Torna a: " + convTitle(ps);
   $("p2title").textContent = convTitle(S.split);
-  l.innerHTML = `<div class="p2msgs">${arr.length ? arr.map((x, i) => msgHtml(x, i)).join("") : `<p class="dim center">Encara no hi ha missatges.</p>`}</div>`;
+  if (S.split.kind === "cons") {
+    p.querySelector(".p2comp").hidden = true; $("p2pick").hidden = true;
+    if (!fromCons && l.dataset.cons !== S.split.id) {
+      const c = S.contacts.find((x) => hex(x.publicKey, 6) === S.split.id);
+      if (c && S.connected) openConsole(c); else { S.split = null; renderPane2(); }
+    }
+    return;
+  }
+  if (l.dataset.cons) { delete l.dataset.cons; l.classList.remove("cons"); l.innerHTML = ""; }
+  p.querySelector(".p2comp").hidden = false; $("p2pick").hidden = false;
+  const k = keyOf(S.split), arr = S.msgs[k] || [];
+  const near = l.scrollHeight - l.scrollTop - l.clientHeight < 80, prev = l.scrollTop;
+  l.innerHTML = `<div class="p2msgs">${arr.length ? arr.map((x, i) => daySep(arr[i - 1], x) + msgHtml(x, i)).join("") : `<p class="dim center">Encara no hi ha missatges.</p>`}</div>`;
   l.querySelectorAll("[data-mi]").forEach((d) => (d.oncontextmenu = (e) => { e.preventDefault(); menuMsg(e, k, +d.dataset.mi); }));
   l.scrollTop = near || S.stick2 ? l.scrollHeight : prev; S.stick2 = false;
   S.unread[k] = 0;
@@ -1378,6 +1621,17 @@ window.addEventListener("DOMContentLoaded", () => {
   addEventListener("hashchange", () => { takeSyncHash(); if (S.view === "node") render(); });   // QR escanejat amb l'app ja oberta
   setTimeout(() => autoSync("load"), 2000);
   setInterval(() => { if (document.visibilityState === "visible") autoSync("timer"); }, 180000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { autoSync("visible"); setTimeout(waitLoop, 3000); } });
+  setTimeout(() => checkVersion(false), 6000);
+  setInterval(() => checkVersion(false), 6 * 3600 * 1000);
+  tabWatch();
+  // enllaços dels missatges: sempre en una pestanya nova (a la mateixa es perdria la connexió Bluetooth)
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest && e.target.closest("a.lnk"); if (!a) return;
+    e.preventDefault(); window.open(a.href, "_blank", "noopener,noreferrer");
+  });
+  $("att").onclick = (e) => attMenu(e, $("msgin"), updCount);
+  $("att2").onclick = (e) => attMenu(e, $("msgin2"), updCount2);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") autoSync("hidden"); });
   $("connbtn").onclick = () => (S.connected ? disconnect() : connect());
   $("node").style.cursor = "pointer"; $("node").title = "Informació del meu node";
@@ -1387,7 +1641,12 @@ window.addEventListener("DOMContentLoaded", () => {
   $("send2").onclick = () => { S.stick2 = true; sendMsg(S.split, $("msgin2"), updCount2); };
   $("msgin2").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); S.stick2 = true; sendMsg(S.split, $("msgin2"), updCount2); } });
   $("msgin2").addEventListener("input", updCount2);
-  $("p2close").onclick = () => { S.split = null; save("mcb_split", null); render(); };
+  $("p2close").onclick = () => { S.prevSplit = null; S.split = null; save("mcb_split", null); render(); };
+  $("p2swap").onclick = () => {
+    const ps = S.prevSplit; if (!ps) return;
+    if (ps.kind === "cons") { const c = S.contacts.find((x) => hex(x.publicKey, 6) === ps.id); if (c && S.connected) openConsole(c); return; }
+    setSplit(ps);
+  };
   $("p2pick").onclick = (e) => pickSplit(e);
   WIDE.addEventListener("change", render);
   applyWake();

@@ -55,12 +55,17 @@ Linux / Mac: dins la carpeta, executa `python3 mcsync.py --app` (s'obre `http://
 4. Perquè s'engegui sol amb el Windows: `python mcsync.py --inici` (per treure'l: `--treu`).
 - Funciona quan PC i mòbil són a la mateixa xarxa (WiFi de casa o punt d'accés del mòbil). Sense internet.
 - Si en una xarxa nova el mòbil no troba el PC, torna a escanejar el QR.
+- Amb **mcsync 1.2** o posterior, cada missatge passa a l'altre aparell en un parell de segons (amb l'app oberta). Amb la 1.1 es continua sincronitzant cada 3 minuts.
 
 ### Coses a saber
 - El node només accepta **una connexió Bluetooth alhora**. Tanca l'app oficial o desconnecta el PC abans de connectar el mòbil.
 - L'historial es desa **al navegador de cada dispositiu**. No esborris les dades del lloc sense fer abans **Node → 💾 Exporta la configuració**.
 - **📂 Importa** *afegeix* els missatges als que ja tens, sense duplicats. No esborra res. Serveix per passar l'historial del PC al mòbil i a l'inrevés.
 - Si es perd la connexió, el MCbutxaca intenta reconnectar sol.
+- **Connecta** mira primer els nodes que ja coneixes: si n'hi ha un de lliure a l'abast, hi connecta directament; si n'hi ha diversos, et deixa triar; si no en troba cap, s'atura. **🔍 Cercar node nou** obre el selector del Chrome.
+- **📎** al costat del quadre d'escriure: enganxa text i puja fotos. Per pujar fotos des de l'app cal una clau gratuïta d'[imgbb](https://api.imgbb.com/) (Node → 🧩 Altres). Sense clau, "Obre una web per pujar imatges" i després enganxa l'enllaç.
+- Quan hi ha una versió nova, surt un avís a dalt: a la versió web s'actualitza amb un toc; a la local, porta al zip.
+- Al PC, la **consola** dels repetidors s'obre a la meitat dreta: pots llegir les converses mentre hi treballes.
 
 ---
 
@@ -103,6 +108,18 @@ Linux / Mac: dentro de la carpeta, ejecuta `python3 mcsync.py --app` (se abre `h
 - El historial se guarda **en el navegador de cada dispositivo**. No borres los datos del sitio sin hacer antes **Node → 💾 Exporta la configuració**.
 - **📂 Importa** *añade* los mensajes a los que ya tienes, sin duplicados. No borra nada. Sirve para pasar el historial del PC al móvil y viceversa.
 - Si se pierde la conexión, MCbutxaca intenta reconectar solo.
+- **Connecta** mira primero los nodos que ya conoces: si hay uno libre a su alcance, conecta directamente; si hay varios, te deja elegir; si no encuentra ninguno, se detiene. **🔍 Cercar node nou** abre el selector de Chrome.
+- **📎** junto al cuadro de escribir: pega texto y sube fotos. Para subir fotos desde la app hace falta una clave gratuita de [imgbb](https://api.imgbb.com/) (Node → 🧩 Altres). Sin clave, "Obre una web per pujar imatges" y después pega el enlace.
+- Cuando hay una versión nueva, sale un aviso arriba: en la versión web se actualiza con un toque; en la local, lleva al zip.
+- En el PC, la **consola** de los repetidores se abre en la mitad derecha: puedes leer las conversaciones mientras trabajas en ella.
+
+### ☁️ Sincronizar el PC y el móvil (opcional)
+1. Copia `mcsync.py` al PC (con Python 3) y ejecuta `python mcsync.py`. Se abre una página con un código QR.
+2. En la misma página, toca **💻 Emparella el MCbutxaca d'aquest PC**.
+3. Con la cámara del móvil, escanea el QR. Después, en el móvil: **Node → ☁️ Sincronitza ara** y acepta el permiso de "red local".
+4. Para que arranque solo con Windows: `python mcsync.py --inici` (para quitarlo: `--treu`).
+- Funciona cuando PC y móvil están en la misma red (WiFi de casa o punto de acceso del móvil). Sin internet.
+- Con **mcsync 1.2** o posterior, cada mensaje pasa al otro aparato en un par de segundos (con la app abierta).
 
 ---
 

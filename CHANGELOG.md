@@ -2,6 +2,19 @@
 
 Totes les versions són de desembre del 2026.
 
+## v2.20
+- 📻 **Connecta intel·ligent:** si un node conegut és lliure a l'abast, connecta directament; si n'hi ha diversos, pregunta; si no en troba cap, s'atura. Botó **🔍 Cercar node nou**.
+- ☁️ **Sincronització gairebé instantània** amb el PC: cada missatge es puja al moment i l'altre aparell el rep en un parell de segons (cal **mcsync 1.2**).
+- 📅 **Separadors de dia** a les converses ("Avui", "Ahir", "dijous, 31 de desembre").
+- ⏱ Els missatges mostren l'**hora en què els reps**; si el rellotge de qui envia va desajustat, surt ⏱ amb l'hora que deia.
+- 📎 **Menú del quadre d'escriure:** enganxa, i puja una foto a imgbb i n'enganxa l'enllaç (o obre una web per pujar-la).
+- 🔗 Els enllaços s'obren sempre en una **pestanya nova** (també els que comencen per www.).
+- 🆕 **Avís de versió nova** amb actualització d'un toc (a la versió local, enllaç al zip).
+- ⚠️ Avís opcional si hi ha **una altra pestanya** del MCbutxaca oberta.
+- ◫ PC: botó **⇄ també a la meitat dreta**, i la **consola** dels repetidors s'obre a la dreta.
+- Corregit: els menús llargs (selector de la meitat dreta) ara fan scroll.
+- mcsync 1.2: avís instantani de canvis (/espera) i escriptura protegida quan dos aparells pugen alhora.
+
 ## v2.19
 - 🔋 Historial de bateria per node, amb gràfica (1 dia, 7 dies, 30 dies, tot), mesura cada 30 min a 4 h mentre hi ha connexió, reinici i sincronització amb el PC.
 - ◫ Al PC (pantalla ampla): dues converses alhora, una a cada meitat, cadascuna amb el seu quadre d'escriure.
