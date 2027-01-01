@@ -1,6 +1,6 @@
 <!doctype html>
 <!-- MCbutxaca v2.16 -->
-<html lang="ca" data-version="2.22">
+<html lang="ca" data-version="2.23">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
@@ -95,7 +95,7 @@ h3.hits{font-size:14px;margin:18px 0 6px;color:var(--dim)}
 
 .hop{padding:5px 0 5px 10px;border-left:2px solid var(--acc);margin:4px 0}
 .wrap{word-break:break-all}
-.convhead .more{font-size:18px;padding:4px 12px}.convhead b.ttl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.convhead .more{font-size:18px;padding:4px 12px}.ttlbox{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.15}.ttlbox b{flex:none;font-size:1.15em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ttlbox .sub{font-size:.68em;color:var(--dim);cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}.ttlbox .sub:hover{color:var(--fg)}.ttlbox .sub[hidden]{display:none}.ub{display:inline-block;min-width:1.5em;padding:0 5px;border-radius:9px;background:var(--acc);color:#fff;font-weight:600;text-align:center}
 .convhead b{cursor:context-menu}
 #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%) translateY(20px);opacity:0;background:var(--bg3);border:1px solid var(--line);padding:8px 14px;border-radius:10px;transition:.25s;pointer-events:none;max-width:90%;text-align:center}
 #toast.show{opacity:1;transform:translateX(-50%)} #toast.bad{border-color:var(--r)}
@@ -143,7 +143,7 @@ body.split.focL #col1,body.split.focL #col1 .convhead,body.split.focL #col1 .sti
   <button id="send">Envia</button>
 </div></div>
 <aside id="pane2" hidden>
-  <div class="p2head"><b id="p2title"></b><button class="hb" id="p2swap" title="Conversa anterior de la dreta" hidden>⇄</button><button class="hb" id="p2pick" title="Canvia de conversa">⇅</button><button class="hb" id="p2more" title="Opcions">⋮</button><button class="hb" id="p2close" title="Tanca aquesta meitat">✕</button></div>
+  <div class="p2head"><div class="ttlbox"><b id="p2title"></b><small class="sub" id="p2sub" hidden></small></div><button class="hb" id="p2swap" title="Conversa anterior de la dreta" hidden>⇄</button><button class="hb" id="p2pick" title="Canvia de conversa">⇅</button><button class="hb" id="p2more" title="Opcions">⋮</button><button class="hb" id="p2close" title="Tanca aquesta meitat">✕</button></div>
   <div id="p2list"></div>
   <div class="p2comp"><button id="att2" class="att" title="Enganxa · Imatge">📎</button><input id="msgin2" maxlength="200" placeholder="Escriu aquí (conversa de la dreta)…" autocomplete="off" enterkeyhint="send"><span id="count2"></span><button id="send2">Envia</button></div>
 </aside></div>

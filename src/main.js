@@ -7,7 +7,7 @@ import Packet from "@liamcottle/meshcore.js/src/packet.js";
 import { ecb } from "@noble/ciphers/aes";
 import { sha256 } from "@noble/hashes/sha256";
 
-const VERSION = "2.22";
+const VERSION = "2.23";
 const $ = (id) => document.getElementById(id);
 const hex = (b, n) => Array.from(b.slice(0, n ?? b.length)).map((x) => x.toString(16).padStart(2, "0")).join("");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -56,10 +56,12 @@ function battPct(v) {
 function snrCls(v) { return v >= 5 ? "g" : v >= 0 ? "y" : v >= -5 ? "o" : "r"; }
 function pill(v) { return `<span class="pill ${snrCls(v)}">${v > 0 ? "+" : ""}${v.toFixed(2)} dB</span>`; }
 // hora que es mostra: la de recepció (rt); si l'emissor té el rellotge desajustat, avís ⏱
-const tShow = (x) => x.rt || x.t || 0;
+// en directe: ⏱ si l'hora de l'emissor s'allunya més de 5 min; missatge retingut pel node (recollit en connectar): anterior i < 48 h → bona, sense ⏱
+const clkBad = (x) => !x.me && !!x.rt && !!x.t && (x.t - x.rt > 300 || x.rt - x.t > (x.q === 0 ? 300 : 172800));
+const tShow = (x) => (x.rt && (!x.t || clkBad(x)) ? x.rt : x.t || x.rt || 0);
 function clkWarn(x) {
-  if (x.me || !x.rt || !x.t) return "";
-  const d = x.t - x.rt; if (Math.abs(d) < 300) return "";
+  if (!clkBad(x)) return "";
+  const d = x.t - x.rt;
   const a = Math.abs(d), h = Math.floor(a / 3600), mi = Math.round((a % 3600) / 60);
   const dt = new Date(x.t * 1000).toLocaleString("ca-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   const tx = (a >= 86400 * 2 ? Math.round(a / 86400) + " dies" : (h ? h + " h " : "") + mi + " min") + (d > 0 ? " avançat" : " endarrerit");
@@ -488,6 +490,7 @@ function wire(conn) {
   conn.on("rx", (f) => { if (f[0] === C.PushCodes.TraceData) onTraceFrame(f); });
 
   conn.on("connected", async () => {
+    S.connAt = Date.now();
     if (S.conn !== conn) return;
     S.connected = true; setStatus("Connectat");
     try {
@@ -529,16 +532,33 @@ function wire(conn) {
 }
 
 let recT = null;
+// només si la connexió ha caigut sola: reintents durant una finestra de temps (Node → 🧩 Altres), cada cop més espaiats
+const REC_GAP = [1500, 4000, 10000, 20000, 30000, 45000, 60000];
 function autoReconnect(n = 0) {
-  clearTimeout(recT);
+  clearTimeout(recT); recT = null;
   if (S.connected || S.manualDisc || !S.device) return;
-  if (n >= 12) { setStatus("Desconnectat"); toast("No s'ha pogut reconnectar. Toca Connecta.", true); return; }
+  if (n === 0) S.dropAt = Date.now();
+  const win = load("mcb_recwin", 10) * 60000;
+  if (Date.now() - (S.dropAt || Date.now()) > win) { setStatus("Desconnectat"); toast("No s'ha pogut reconnectar en " + load("mcb_recwin", 10) + " min. Toca Connecta quan vulguis.", true, 7000); return; }
   setStatus("Reconnectant… (" + (n + 1) + ")");
   recT = setTimeout(async () => {
     if (S.connected || S.manualDisc) return;
     try { wire(new WebBleConnection(S.device)); } catch (e) {}
-    recT = setTimeout(() => { if (!S.connected) autoReconnect(n + 1); }, 6000);
-  }, n === 0 ? 1500 : 4000);
+    recT = setTimeout(() => { if (!S.connected) autoReconnect(n + 1); }, 8000);
+  }, REC_GAP[Math.min(n, REC_GAP.length - 1)]);
+}
+// en despertar el PC (hivernació/suspensió): comprova si la connexió encara respon i, si no, en fa una de nova
+let lastTick = Date.now();
+async function wakeCheck() {
+  const gap = Date.now() - lastTick; lastTick = Date.now();
+  if (gap < 60000 || S.manualDisc || !S.device) return;
+  if (S.connected) {
+    const alive = await Promise.race([S.conn.getBatteryVoltage().then(() => true).catch(() => false), new Promise((r) => setTimeout(() => r(false), 6000))]);
+    if (alive) return;
+    S.connected = false; try { S.conn?.close(); } catch (e) {}
+    toast("Connexió perduda en adormir-se el PC: reconnectant…", false, 5000);
+  }
+  if (!recT) autoReconnect(0); else S.dropAt = Date.now();
 }
 
 async function disconnect() {
@@ -625,6 +645,7 @@ function pushMsg(key, m) {
     if (dup) { dup.n = (dup.n || 1) + 1; if (m.snr != null && (dup.snr == null || m.snr > dup.snr)) dup.snr = m.snr; persist(); return arr.indexOf(dup); }
   }
   m.rt = now();
+  if (!m.me) m.q = S.connAt && Date.now() - S.connAt < 30000 ? 1 : 0;   // 1: recollit en connectar (el node el tenia guardat) · 0: en directe
   arr.push(m);
   if (S.open && keyOf(S.open) === key) S.stick = true;
   if (S.msgs[key].length > 1000) S.msgs[key].splice(0, S.msgs[key].length - 1000);
@@ -641,7 +662,7 @@ const lastAct = (k) => { const a = S.msgs[k]; if (!a || !a.length) return 0; con
 const keyOf = (o) => (o.kind === "ch" ? "ch:" + o.id : o.kind === "cons" ? "cons:" + o.id : "dm:" + o.id);
 
 // ---------------------------------------------------------------- consola d'administració remota (CLI per ràdio)
-const CONS = { k: null, c: null, log: {}, hist: load("mcb_cons_hist", []), hi: -1, logged: {}, wait: null };
+const CONS = { k: null, c: null, log: {}, hist: load("mcb_cons_hist", []), hi: -1, logged: {}, wait: null, miss: {} };
 function consLine(k, cls, txt) {
   (CONS.log[k] = CONS.log[k] || []).push({ cls, txt, t: now() });
   if (CONS.log[k].length > 400) CONS.log[k].splice(0, 100);
@@ -649,9 +670,15 @@ function consLine(k, cls, txt) {
 }
 function consPaint() {
   const o = $("consout"); if (!o) return;
-  o.innerHTML = (CONS.log[CONS.k] || []).map((l) => `<div class="cl ${l.cls}"><span class="ct">${hhmm(l.t)}</span>${esc(l.txt)}</div>`).join("") +
+  o.innerHTML = (CONS.log[CONS.k] || []).map((l) => l.cls === "relog"
+    ? `<div class="cl"><button class="qb" data-relog>🔑 Torna a entrar</button> <span class="dimc">no respon: potser s'ha reiniciat i ha oblidat la sessió d'admin</span></div>`
+    : `<div class="cl ${l.cls}"><span class="ct">${hhmm(l.t)}</span>${esc(l.txt)}</div>`).join("") +
     (CONS.wait ? `<div class="cl dimc">… esperant resposta</div>` : "");
   o.scrollTop = o.scrollHeight;
+  o.querySelectorAll("[data-relog]").forEach((b) => (b.onclick = () => {
+    const k = CONS.k; CONS.logged[k] = false; CONS.miss[k] = 0; CONS.log[k] = (CONS.log[k] || []).filter((x) => x.cls !== "relog");
+    if (CONS.c) openConsole(CONS.c);
+  }));
 }
 // PC (pantalla ampla): la consola s'obre a la meitat dreta i es pot llegir l'esquerra mentre s'hi treballa
 const consInPane = () => splitOn() && S.split?.kind === "cons";
@@ -673,7 +700,7 @@ function consBox(c, k, virt) {
 }
 function closeConsPane() { const p = S.prevSplit; S.split = p && p.kind !== "cons" ? p : null; S.prevSplit = null; save("mcb_split", S.split); render(); }
 function consoleRecv(k, text, snr) {
-  clearTimeout(CONS.wait); CONS.wait = null;
+  clearTimeout(CONS.wait); CONS.wait = null; CONS.miss[k] = 0;
   consLine(k, "rx", addPct(String(text || "")) + (snr != null ? `   [SNR ${snr} dB]` : ""));
   if (CONS.k !== k) toast("Resposta de consola de " + (contactByPrefix(hexToBytes(k))?.advName || k));
 }
@@ -734,7 +761,11 @@ function openConsole(c) {
     try {
       await S.conn.sendTextMessage(c.publicKey, cmd, virt ? 0 : 1);
       clearTimeout(CONS.wait);
-      CONS.wait = setTimeout(() => { CONS.wait = null; consLine(k, "err", "(sense resposta en 20 s; potser no ha arribat, torna-ho a provar)"); }, 20000);
+      CONS.wait = setTimeout(() => {
+        CONS.wait = null; consLine(k, "err", "(sense resposta en 20 s; potser no ha arribat, torna-ho a provar)");
+        CONS.miss[k] = (CONS.miss[k] || 0) + 1;
+        if (!virt && CONS.miss[k] >= 2 && !(CONS.log[k] || []).some((x) => x.cls === "relog")) consLine(k, "relog", "");
+      }, 20000);
       consPaint();
     } catch (x) { consLine(k, "err", "Error enviant la comanda"); }
   };
@@ -1340,6 +1371,7 @@ const IS_TOUCH = matchMedia("(pointer: coarse)").matches;
 // focus: quina meitat mana quan la pantalla és partida (L esquerra, R dreta)
 function setFocus(f) { if (S.focus === f) return; S.focus = f; document.body.classList.toggle("focR", f === "R"); document.body.classList.toggle("focL", f !== "R"); }
 function navTo(v) {
+  S.listFrom = S.view === "conv" && S.open ? S.open : (["canals", "directes", "sales", "repetidors"].includes(S.view) ? S.listFrom : null);
   if (splitOn() && S.focus === "R" && ["canals", "directes", "sales", "repetidors"].includes(v)) {
     S.pickRight = { ret: S.view === "conv" && S.open ? S.open : null, view: S.view };
     $("pickbar").hidden = false;
@@ -1446,7 +1478,8 @@ function render() {
     let title = "";
     if (S.open.kind === "ch") title = String(S.channels.find((c) => c.channelIdx === S.open.id)?.name ?? S.open.id);
     else title = S.contacts.find((c) => hex(c.publicKey, 6) === S.open.id)?.advName || S.open.id;
-    m.innerHTML = `<div class="convhead"><button class="back" id="back">←</button><b class="ttl">${esc(title)}</b></div>
+    const po0 = S.prevOpen && keyOf(S.prevOpen) !== k ? S.prevOpen : null, un0 = po0 ? S.unread[keyOf(po0)] || 0 : 0;
+    m.innerHTML = `<div class="convhead"><button class="back" id="back">←</button><div class="ttlbox"><b class="ttl">${esc(title)}</b>${po0 ? `<small class="sub" id="subswap" title="Canvia a ${esc(convTitle(po0))}">${esc(convTitle(po0))}${un0 ? ` <span class="ub">${un0}</span>` : ""}</small>` : ""}</div></div>
       <div class="convsearch"><input id="qm" class="search" placeholder="Cerca en aquesta conversa… (F3)" value="${esc(cq)}">${filt ? `<span class="dim small">${shown.length} de ${arr.length}</span>` : ""}</div>
       <div id="convlist">${shown.length ? shown.map(({ x, i }, j) => `${daySep(shown[j - 1]?.x, x)}<div class="msg ${x.me ? "me" : ""}" data-mi="${i}">
         ${x.me ? "" : `<b class="who" data-who="${esc(x.from)}" title="Clic o botó dret: menú de ${esc(x.from)}">${hl(x.from, filt ? cq : "")}</b>`}<div>${hl(x.text, filt ? cq : "", true)}</div>
@@ -1471,7 +1504,7 @@ function render() {
       (WIDE.matches ? `<button class="hb ${splitOn() ? "on" : ""}" id="splitb" title="${splitOn() ? "Tanca la meitat dreta" : "Divideix: una altra conversa a la dreta"}">◫</button>` : "") +
       `<button class="more" id="more">⋮</button>` + (splitOn() ? `<button class="hb" id="closel" title="Tanca aquesta conversa">✕</button>` : ""));
     if ($("closel")) $("closel").onclick = () => go(S.open.kind === "ch" ? "canals" : "directes");
-    if (po) $("swap").onclick = () => go("conv", po, true);
+    if (po) $("swap").onclick = $("subswap").onclick = () => go("conv", po, true);
     if ($("splitb")) $("splitb").onclick = (e) => { if (splitOn()) { S.split = null; save("mcb_split", null); render(); } else pickSplit(e); };
     $("more").onclick = (e) => { const r = e.target.getBoundingClientRect(); const ev = { clientX: r.right - 220, clientY: r.bottom + 4 };
       if (S.open.kind === "ch") menuChannel(ev, S.open.id);
@@ -1559,6 +1592,7 @@ function render() {
         <small class="dim">L'experimental fa sonar un so silenciós perquè Android no tanqui l'app; surt com a reproducció a les notificacions i pot aturar la música d'altres apps.</small></div>
       <div class="card"><b>🧩 Altres</b>
         <label class="chk"><input type="checkbox" id="o-tabw" ${load("mcb_tabwarn", true) ? "checked" : ""}> Avisa si hi ha una altra pestanya del MCbutxaca oberta</label>
+        <label class="chk">Si la connexió cau sola, reintenta durant <select id="o-recw">${[2, 5, 10, 30, 60].map((v) => `<option value="${v}" ${load("mcb_recwin", 10) === v ? "selected" : ""}>${v} min</option>`).join("")}</select></label>
         <div class="btns"><button id="b-ver">🆕 Comprova si hi ha versió nova</button><button id="b-ik">🔑 Clau d'imgbb (fotos)${load("mcb_imgbb", "") ? " ✓" : ""}</button></div></div>
       <p class="dim small">La configuració del node (ràdio, nom, claus, WiFi…) es fa amb l'app oficial de MeshCore.</p>
       <p class="dim small center">MCbutxaca v${VERSION}</p>`;
@@ -1575,6 +1609,7 @@ function render() {
     $("o-wake").onchange = (e) => { save("mcb_wake", e.target.checked); applyWake(); };
     $("o-alive").onchange = (e) => { save("mcb_alive", e.target.checked); applyAlive(); };
     $("o-tabw").onchange = (e) => save("mcb_tabwarn", e.target.checked);
+    $("o-recw").onchange = (e) => save("mcb_recwin", +e.target.value);
     $("b-ver").onclick = () => checkVersion(true);
     $("b-ik").onclick = () => imgbbKeyDlg(() => render());
     $("b-clear").onclick = () => { if (confirm("Esborrar tots els missatges desats en aquest dispositiu?")) { S.msgs = {}; S.unread = {}; persist(); render(); } };
@@ -1659,6 +1694,8 @@ function renderPane2(fromCons) {
   if (!on) return;
   const l = $("p2list"), ps = S.prevSplit && keyOf(S.prevSplit) !== keyOf(S.split) ? S.prevSplit : null;
   $("p2swap").hidden = !ps; if (ps) $("p2swap").title = "Torna a: " + convTitle(ps);
+  const un2 = ps ? S.unread[keyOf(ps)] || 0 : 0;
+  $("p2sub").innerHTML = ps ? esc(convTitle(ps)) + (un2 ? ` <span class="ub">${un2}</span>` : "") : ""; $("p2sub").hidden = !ps;
   $("p2title").textContent = convTitle(S.split);
   if (S.split.kind === "cons") {
     p.querySelector(".p2comp").hidden = true; $("p2pick").hidden = true; $("p2more").hidden = true;
@@ -1705,6 +1742,8 @@ window.addEventListener("DOMContentLoaded", () => {
   setTimeout(() => autoSync("load"), 2000);
   setInterval(() => { if (document.visibilityState === "visible") autoSync("timer"); }, 180000);
   setInterval(() => { if (S.connected) presence(true); }, 60000);
+  setInterval(wakeCheck, 15000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") wakeCheck(); });
   window.addEventListener("pagehide", () => { if (S.connected) { const c = syncCfg(); if (c?.last) try { fetch(c.last + "/presencia", { method: "POST", keepalive: true, headers: { "X-Token": c.token, "Content-Type": "application/json" }, body: JSON.stringify({ id: DEVID, nom: devNom(), node: S.device?.name || "", on: false }), targetAddressSpace: tas(c.last) }); } catch (e) {} } });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { autoSync("visible"); setTimeout(waitLoop, 3000); } });
   setTimeout(() => checkVersion(false), 6000);
@@ -1737,6 +1776,7 @@ window.addEventListener("DOMContentLoaded", () => {
     if (o.kind === "ch") menuChannel(ev, o.id);
     else if (o.kind === "dm") { const c = S.contacts.find((x) => hex(x.publicKey, 6) === o.id); if (c) menuContact(ev, c); }
   };
+  $("p2sub").onclick = () => $("p2swap").click();
   $("p2swap").onclick = () => {
     const ps = S.prevSplit; if (!ps) return;
     if (ps.kind === "cons") { const c = S.contacts.find((x) => hex(x.publicKey, 6) === ps.id); if (c && S.connected) openConsole(c); return; }
@@ -1748,7 +1788,16 @@ window.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("visibilitychange", applyWake);
   document.addEventListener("click", function once() { if (load("mcb_alive", false) && (!aliveAudio || aliveAudio.paused)) applyAlive(); }, true);
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { closeMenu(); $("modal").hidden = true; }
+    if (e.key === "Escape") {
+      const busy = !$("modal").hidden || !$("ctx").hidden;
+      closeMenu(); $("modal").hidden = true;
+      if (!busy && ["canals", "directes", "sales", "repetidors"].includes(S.view)) {
+        const a = document.activeElement;
+        if (a && a.classList?.contains("search") && a.value) { a.value = ""; a.dispatchEvent(new Event("input", { bubbles: true })); return; }   // primer Esc: esborra la cerca
+        if (S.pickRight) endPick(true);
+        else if (S.listFrom) { const lf = S.listFrom; S.listFrom = null; go("conv", lf, true); }
+      }
+    }
     const q = $("q") || $("qr") || $("qc") || $("qs") || $("qm");
     if (q && (e.key === "F3" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f"))) { e.preventDefault(); q.focus(); q.select(); }
   });

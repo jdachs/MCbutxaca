@@ -2,6 +2,13 @@
 
 Totes les versions són de desembre del 2026.
 
+## v2.23
+- 🔌 **Reconnexió intel·ligent:** si la connexió cau sola (o el PC es desperta de l'hivernació), comprova si el node encara respon i reconnecta de zero; reintenta durant un temps configurable (Node → 🧩 Altres, per defecte 10 min) amb esperes creixents. Si desconnectes amb el botó, no reconnecta mai sola.
+- 🔑 Consola: si el repetidor no respon a dues ordres seguides, surt **«Torna a entrar»** (la sessió d'admin es perd si el repetidor es reinicia).
+- Capçaleres: sota el nom de la conversa, en petit, la conversa del ⇄ amb els **missatges per llegir**; toca-la per canviar-hi. A les dues meitats.
+- ⎋ **Esc** tanca la llista (Canals, Directes, Repetidors, Sales) i torna a la conversa que tenies; si hi ha text al cercador, primer l'esborra.
+- ⏱ Corregit: els missatges que el node tenia guardats mentre l'app era tancada (es recullen en connectar) mostren l'hora de l'emissor i ja no surten amb ⏱ si són de les últimes 48 h. Els que arriben en directe continuen avisant si el rellotge de l'emissor s'allunya més de 5 minuts.
+
 ## v2.22
 - 📲 **Demana el node a l'altre aparell:** si en prémer Connecta el node el té l'altre aparell (PC o mòbil), surt «el té el PC · Demana-li»; l'altre el deixa anar sol en un segon i aquest connecta. Cal **mcsync 1.3** i que tots dos estiguin emparellats.
 - ◫ Pantalla partida: ⇄ i ◫ passen a la dreta de la capçalera, al costat del ⋮; ✕ per tancar la conversa de l'esquerra; ⋮ també a la meitat dreta.

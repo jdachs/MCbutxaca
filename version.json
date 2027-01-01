@@ -1,6 +1,6 @@
 {
-  "version": "2.22",
+  "version": "2.23",
   "date": "2027-01-01",
-  "notes": "📲 Demana el node a l'altre aparell, pantalla partida millorada (⋮ i ✕ a les dues meitats, la barra de baix va a la meitat activa). Cal mcsync 1.3.",
+  "notes": "Reconnexió en despertar el PC, 🔑 Torna a entrar a la consola, subtítol amb la conversa del ⇄, Esc tanca les llistes i ⏱ corregit.",
   "zip": "https://github.com/jdachs/MCbutxaca/archive/refs/heads/main.zip"
 }
