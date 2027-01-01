@@ -7,7 +7,7 @@ import Packet from "@liamcottle/meshcore.js/src/packet.js";
 import { ecb } from "@noble/ciphers/aes";
 import { sha256 } from "@noble/hashes/sha256";
 
-const VERSION = "2.24";
+const VERSION = "2.24.1";
 const $ = (id) => document.getElementById(id);
 const hex = (b, n) => Array.from(b.slice(0, n ?? b.length)).map((x) => x.toString(16).padStart(2, "0")).join("");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -456,12 +456,14 @@ async function scanKnown(known, ms) {
 }
 function connectTo(d) {
   $("modal").hidden = true;
+  if (S.device && S.device !== d) abandonConn();
   S.device = d; S.manualDisc = false; setStatus("Connectant a " + d.name + "…");
+  abandonConn();
   try { wire(new WebBleConnection(d)); } catch (e) {}
   clearTimeout(S._ct);
   S._ct = setTimeout(() => {
     if (S.connected || S.device !== d) return;
-    S.manualDisc = true; clearTimeout(recT); try { S.conn?.close(); } catch (e) {}
+    S.manualDisc = true; clearTimeout(recT); abandonConn();
     setStatus("Desconnectat"); toast(d.name + " no respon: és fora d'abast o connectat a un altre aparell.", true, 6000);
   }, 15000);
 }
@@ -494,6 +496,16 @@ function chooseNode(list, known, unsure, held = []) {
   $("cn-new").onclick = () => newNode();
 }
 
+// abandona l'intent de connexió en curs: gatt.disconnect() també cancel·la un connect() pendent.
+// Sense això, cada reintent deixava un connect() penjat que, si acabava tard, tenia el node agafat
+// (el node deixa d'anunciar-se i ni el PC, ni el mòbil, ni l'app oficial el troben fins que es tanca el Chrome)
+// un connect() cancel·lat rebutja la promesa dins la llibreria: no és cap error
+addEventListener("unhandledrejection", (e) => { if (/cancel|abort|GATT|disconnect|NetworkError/i.test(String(e.reason?.message || e.reason))) e.preventDefault(); });
+function abandonConn() { S.conn = null; try { S.device?.gatt?.disconnect(); } catch (e) {} }
+function cancelConnect() {
+  S.manualDisc = true; clearTimeout(recT); recT = null; clearTimeout(S._ct);
+  abandonConn(); S.connected = false; setStatus("Desconnectat"); render(); toast("Connexió aturada");
+}
 function wire(conn) {
   S.conn = conn;
 
@@ -513,6 +525,7 @@ function wire(conn) {
   conn.on("connected", async () => {
     S.connAt = Date.now();
     if (S.conn !== conn) return;
+    clearTimeout(S._ct);   // el temps d'espera de connectTo ja no toca: si ara cau, ho porta autoReconnect
     S.connected = true; setStatus("Connectat");
     try {
       S.self = await conn.getSelfInfo(5000);
@@ -571,10 +584,11 @@ function autoReconnect(n = 0) {
   if (S.connected || S.manualDisc || !S.device) return;
   if (n === 0) S.dropAt = Date.now();
   const win = load("mcb_recwin", 10) * 60000;
-  if (Date.now() - (S.dropAt || Date.now()) > win) { setStatus("Desconnectat"); toast("No s'ha pogut reconnectar en " + load("mcb_recwin", 10) + " min. Toca Connecta quan vulguis.", true, 7000); return; }
+  if (Date.now() - (S.dropAt || Date.now()) > win) { abandonConn(); setStatus("Desconnectat"); toast("No s'ha pogut reconnectar en " + load("mcb_recwin", 10) + " min. Toca Connecta quan vulguis.", true, 7000); return; }
   setStatus("Reconnectant… (" + (n + 1) + ")");
   recT = setTimeout(async () => {
     if (S.connected || S.manualDisc) return;
+    abandonConn();   // mai dos intents alhora
     try { wire(new WebBleConnection(S.device)); } catch (e) {}
     recT = setTimeout(() => { if (!S.connected) autoReconnect(n + 1); }, 8000);
   }, REC_GAP[Math.min(n, REC_GAP.length - 1)]);
@@ -587,15 +601,16 @@ async function wakeCheck() {
   if (S.connected) {
     const alive = await Promise.race([S.conn.getBatteryVoltage().then(() => true).catch(() => false), new Promise((r) => setTimeout(() => r(false), 6000))]);
     if (alive) return;
-    S.connected = false; try { S.conn?.close(); } catch (e) {}
+    S.connected = false; abandonConn();
     toast("Connexió perduda en adormir-se el PC: reconnectant…", false, 5000);
   }
   if (!recT) autoReconnect(0); else S.dropAt = Date.now();
 }
 
 async function disconnect() {
-  S.manualDisc = true; clearTimeout(recT); autoSync("disc");
+  S.manualDisc = true; clearTimeout(recT); recT = null; autoSync("disc");
   try { await S.conn?.close(); } catch (e) {}
+  try { S.device?.gatt?.disconnect(); } catch (e) {}
   S.connected = false; setStatus("Desconnectat"); render(); presence(false);
 }
 
@@ -683,8 +698,8 @@ function setStatus(t) { $("status").textContent = t; $("status").className = S.c
 function updConnBtn() {
   const b = $("connbtn"); if (!b) return;
   const busy = !S.connected && /^(Buscant|Connectant|Reconnectant|Esperant)/.test($("status").textContent);
-  b.classList.toggle("busy", busy); b.disabled = busy;
-  b.textContent = busy ? "Connectant…" : S.connected ? "Desconnecta" : (S.device ? "Reconnecta" : "Connecta");
+  b.classList.toggle("busy", busy); b.disabled = false; b.title = busy ? "Toca per aturar" : "";
+  b.textContent = busy ? "Connectant… ✕" : S.connected ? "Desconnecta" : (S.device ? "Reconnecta" : "Connecta");
 }
 
 // ---------------------------------------------------------------- missatges
@@ -1869,7 +1884,7 @@ window.addEventListener("DOMContentLoaded", () => {
   $("att").onclick = (e) => attMenu(e, $("msgin"), updCount);
   $("att2").onclick = (e) => attMenu(e, $("msgin2"), updCount2);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") autoSync("hidden"); });
-  $("connbtn").onclick = () => (S.connected ? disconnect() : connect());
+  $("connbtn").onclick = () => ($("connbtn").classList.contains("busy") ? cancelConnect() : S.connected ? disconnect() : connect());
   $("node").style.cursor = "pointer"; $("node").title = "Informació del meu node";
   $("node").onclick = $("node").oncontextmenu = (e) => { e.preventDefault(); selfInfo(); };
   document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => navTo(b.dataset.v)));
@@ -1930,8 +1945,8 @@ window.addEventListener("DOMContentLoaded", () => {
       const d = (await navigator.bluetooth.getDevices()).find((x) => x.name === want);
       if (!d || S.connected) return;
       S.device = d; S.manualDisc = false; setStatus("Reconnectant…");
-      wire(new WebBleConnection(d));
-      setTimeout(() => { if (!S.connected && S.conn) setStatus("Desconnectat"); }, 12000);
+      abandonConn(); wire(new WebBleConnection(d));
+      setTimeout(() => { if (!S.connected && !recT) { abandonConn(); setStatus("Desconnectat"); render(); } }, 12000);
     } catch (e) {}
   })();
 

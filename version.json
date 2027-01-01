@@ -1,6 +1,6 @@
 {
-  "version": "2.24",
+  "version": "2.24.1",
   "date": "2027-01-01",
-  "notes": "Advert automàtic cada 12/24 h, 🧰 Avançat a la consola (amb ⚠️ Perill), botons de capçalera fixos, ✕/Esc a Node, consells i ajust del Chrome, contactes reciclats.",
+  "notes": "Corregit: el node quedava agafat pel Chrome i no es podia connectar (ni des d'altres aparells). «Connectant… ✕» atura els reintents.",
   "zip": "https://github.com/jdachs/MCbutxaca/archive/refs/heads/main.zip"
 }

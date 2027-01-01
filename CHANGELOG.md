@@ -2,6 +2,11 @@
 
 Totes les versions, fins a la 2.23.1, són de desembre del 2026.
 
+## v2.24.1 (gener del 2027)
+- 🔌 **Corregit: el node quedava "agafat" i ningú s'hi podia connectar.** Quan la connexió no es podia refer, cada reintent deixava un intent de connexió penjat al Chrome. Si un d'aquests acabava tard, tenia el node ocupat: el node deixava d'anunciar-se i ni el PC, ni el mòbil, ni l'app oficial el trobaven fins que es tancava el Chrome. Ara cada reintent cancel·la l'anterior i mai n'hi ha dos alhora.
+- El botó **«Connectant… ✕»** ara es pot prémer per **aturar** els reintents.
+- Corregit: si la connexió queia durant els primers 15 segons, deixava de reintentar.
+
 ## v2.24 (gener del 2027)
 - 📣 **Advert automàtic del node** (Node → 🧩 Altres): inundat cada 12 h per defecte, o cada 24 h, zero hop o mai. S'envia mentre l'app hi està connectada, i en connectar si ja toca. L'hora de l'últim (també dels fets a mà) es comparteix entre aparells sincronitzats, perquè no se'n facin dos. La targeta del node mostra quan va ser l'últim.
 - 🧰 **Avançat a la consola:** dreceres d'ordres del ZephtaCore per grups (sistema, ràdio/CAD/LBT, veïns, filtres, Meshtastic, ajustos, adverts) i enllaç al manual d'ordres. Les que necessiten un valor s'escriuen a la línia perquè les completis.

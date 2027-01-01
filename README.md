@@ -153,6 +153,9 @@ Linux / Mac: dentro de la carpeta, ejecuta `python3 mcsync.py --app` (se abre `h
 **Cada cop surt el selector del Chrome / no reconnecta sol** · *Siempre sale el selector / no reconecta solo*
 Activa l'ajust recomanat de dalt (`chrome://flags/#enable-web-bluetooth-new-permissions-backend` → Enabled → Relaunch). · *Activa el ajuste recomendado de arriba.*
 
+**Es queda a «Reconnectant… (1, 2, 3…)» i el node funciona** · *Se queda en «Reconnectant…» y el nodo funciona*
+Fins a la v2.24 el Chrome podia quedar-se amb el node agafat: tanca el Chrome del tot i torna'l a obrir (al mòbil, treu-lo també de les apps recents). Des de la v2.24.1 no hauria de passar, i el botó «Connectant… ✕» atura els reintents. · *Hasta la v2.24 Chrome podía quedarse con el nodo cogido: cierra Chrome del todo y vuelve a abrirlo. Desde la v2.24.1 no debería pasar, y el botón «Connectant… ✕» detiene los reintentos.*
+
 **El node no surt a la llista** · *El nodo no aparece en la lista*
 El node només admet una connexió: desconnecta l'app oficial, l'altre mòbil o el PC. Comprova que sigui firmware *companion BLE* i que el Bluetooth estigui encès. · *El nodo solo admite una conexión: desconecta la app oficial, el otro móvil o el PC. Comprueba que sea firmware companion BLE y que el Bluetooth esté encendido.*
 
