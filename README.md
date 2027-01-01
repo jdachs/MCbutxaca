@@ -66,6 +66,8 @@ Linux / Mac: dins la carpeta, executa `python3 mcsync.py --app` (s'obre `http://
 - **📎** al costat del quadre d'escriure: enganxa text i puja fotos. Per pujar fotos des de l'app cal una clau gratuïta d'[imgbb](https://api.imgbb.com/) (Node → 🧩 Altres). Sense clau, "Obre una web per pujar imatges" i després enganxa l'enllaç.
 - Quan hi ha una versió nova, surt un avís a dalt: a la versió web s'actualitza amb un toc; a la local, porta al zip.
 - Al PC, la **consola** dels repetidors s'obre a la meitat dreta: pots llegir les converses mentre hi treballes.
+- Si el node el té l'altre aparell (PC o mòbil), **Connecta** t'ofereix **📲 Demana-li**: l'altre el deixa anar sol i aquest connecta (cal mcsync 1.3).
+- Amb la pantalla partida, la barra de baix va a la meitat que té el focus (la que es veu més clara).
 
 ---
 
@@ -112,6 +114,8 @@ Linux / Mac: dentro de la carpeta, ejecuta `python3 mcsync.py --app` (se abre `h
 - **📎** junto al cuadro de escribir: pega texto y sube fotos. Para subir fotos desde la app hace falta una clave gratuita de [imgbb](https://api.imgbb.com/) (Node → 🧩 Altres). Sin clave, "Obre una web per pujar imatges" y después pega el enlace.
 - Cuando hay una versión nueva, sale un aviso arriba: en la versión web se actualiza con un toque; en la local, lleva al zip.
 - En el PC, la **consola** de los repetidores se abre en la mitad derecha: puedes leer las conversaciones mientras trabajas en ella.
+- Si el nodo lo tiene el otro aparato (PC o móvil), **Connecta** te ofrece **📲 Demana-li**: el otro lo suelta solo y este conecta (hace falta mcsync 1.3).
+- Con la pantalla partida, la barra de abajo va a la mitad que tiene el foco (la que se ve más clara).
 
 ### ☁️ Sincronizar el PC y el móvil (opcional)
 1. Copia `mcsync.py` al PC (con Python 3) y ejecuta `python mcsync.py`. Se abre una página con un código QR.

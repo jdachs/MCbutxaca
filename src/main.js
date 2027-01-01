@@ -7,7 +7,7 @@ import Packet from "@liamcottle/meshcore.js/src/packet.js";
 import { ecb } from "@noble/ciphers/aes";
 import { sha256 } from "@noble/hashes/sha256";
 
-const VERSION = "2.21";
+const VERSION = "2.22";
 const $ = (id) => document.getElementById(id);
 const hex = (b, n) => Array.from(b.slice(0, n ?? b.length)).map((x) => x.toString(16).padStart(2, "0")).join("");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -402,7 +402,7 @@ function menuMsg(e, key, i) {
 // ---------------------------------------------------------------- connexio
 // Connecta: mira els nodes que el navegador ja coneix. Un de lliure a l'abast → directe; diversos → pregunta;
 // cap → s'atura (no busca més fins que tornis a prémer). "Cercar node nou" obre el selector del Chrome.
-async function connect() {
+async function connect(retry) {
   S.manualDisc = false;
   if (!navigator.bluetooth) { toast("Aquest navegador no té Web Bluetooth. Fes servir Chrome.", true); return; }
   let known = [];
@@ -413,10 +413,14 @@ async function connect() {
   setStatus("Buscant nodes coneguts…");
   const avail = await scanKnown(known, 4000);           // null: el navegador no sap escoltar adverts
   if (S.connected) return;
-  if (avail && !avail.length) { setStatus("Desconnectat"); return chooseNode([], known); }
-  const list = avail || known;
-  if (list.length === 1) return connectTo(list[0]);
-  setStatus("Desconnectat"); chooseNode(list, known, !avail);
+  const held = await whoHas(known.map((d) => d.name));       // el té un altre aparell meu?
+  if (S.connected) return;
+  const heldN = new Set(held.map((a) => a.node));
+  let list = (avail || known).filter((d) => !heldN.has(d.name));
+  if (!list.length && !held.length && avail) { setStatus("Desconnectat"); return chooseNode([], known, false, []); }
+  if (list.length === 1 && !held.length) return connectTo(list[0]);
+  if (retry && list.length === 1) return connectTo(list[0]);
+  setStatus("Desconnectat"); chooseNode(list, known, !avail, held);
 }
 async function scanKnown(known, ms) {
   if (typeof known[0].watchAdvertisements !== "function") return null;
@@ -455,14 +459,17 @@ async function newNode() {
     if (e && e.name !== "NotFoundError") toast("No s'ha pogut connectar: " + (e.message || e), true);
   }
 }
-function chooseNode(list, known, unsure) {
+function chooseNode(list, known, unsure, held = []) {
   const last = localStorage.getItem("mcb_devname");
   const box = modal("📻 Connecta a un node", `
     ${list.length ? `<p class="dim small">${unsure ? "Nodes que ja coneixes (no puc saber quins són a l'abast):" : "Nodes coneguts a l'abast i lliures:"}</p>
       <div class="btns col">${list.map((d, i) => `<button data-n="${i}">📻 ${esc(d.name)}${d.name === last ? ` <span class="dim">· l'últim</span>` : ""}</button>`).join("")}</div>`
-    : `<p>No trobo cap dels teus ${known.length} node${known.length > 1 ? "s" : ""} coneguts a l'abast i lliures.</p>
+    : held.length ? "" : `<p>No trobo cap dels teus ${known.length} node${known.length > 1 ? "s" : ""} coneguts a l'abast i lliures.</p>
       <p class="dim small">Pot ser que estigui apagat, massa lluny o connectat a un altre mòbil o PC.</p>`}
+    ${held.length ? `<p class="small">Ara els té un altre aparell teu:</p><div class="btns col">${held.map((a, i) => `<button data-h="${i}">📲 «${esc(a.node)}» el té ${esc(a.nom)} · Demana-li</button><button data-hf="${i}" class="dim">🔌 Prova de connectar-hi igualment</button>`).join("")}</div>` : ""}
     <div class="btns">${list.length ? "" : `<button id="cn-retry">↻ Torna a buscar</button>`}<button id="cn-new">🔍 Cercar node nou</button></div>`);
+  box.querySelectorAll("[data-h]").forEach((b) => (b.onclick = () => askNode(held[+b.dataset.h])));
+  box.querySelectorAll("[data-hf]").forEach((b) => (b.onclick = () => { const d = known.find((x) => x.name === held[+b.dataset.hf].node); if (d) connectTo(d); }));
   box.querySelectorAll("[data-n]").forEach((b) => (b.onclick = () => connectTo(list[+b.dataset.n])));
   if ($("cn-retry")) $("cn-retry").onclick = () => { $("modal").hidden = true; connect(); };
   $("cn-new").onclick = () => newNode();
@@ -489,6 +496,7 @@ function wire(conn) {
       await refreshAll();
       await drainMessages();
       try { localStorage.setItem("mcb_devname", S.device?.name || ""); } catch (e) {}
+      presence(true); setTimeout(waitLoop, 500);
       recordBatt(true);
       setTimeout(() => autoSync("connect"), 2500);
       if (!S._restored) {   // en tornar d'un reinici (el Xiaomi tanca el Chrome), torna on eres
@@ -536,7 +544,7 @@ function autoReconnect(n = 0) {
 async function disconnect() {
   S.manualDisc = true; clearTimeout(recT); autoSync("disc");
   try { await S.conn?.close(); } catch (e) {}
-  S.connected = false; setStatus("Desconnectat"); render();
+  S.connected = false; setStatus("Desconnectat"); render(); presence(false);
 }
 
 async function refreshContacts() {
@@ -604,7 +612,7 @@ function setStatus(t) { $("status").textContent = t; $("status").className = S.c
 // botó de dalt: mentre busca o connecta diu "Connectant…" en vermell i no es pot prémer (no talla la connexió a mig fer)
 function updConnBtn() {
   const b = $("connbtn"); if (!b) return;
-  const busy = !S.connected && /^(Buscant|Connectant|Reconnectant)/.test($("status").textContent);
+  const busy = !S.connected && /^(Buscant|Connectant|Reconnectant|Esperant)/.test($("status").textContent);
   b.classList.toggle("busy", busy); b.disabled = busy;
   b.textContent = busy ? "Connectant…" : S.connected ? "Desconnecta" : (S.device ? "Reconnecta" : "Connecta");
 }
@@ -655,6 +663,7 @@ function consBox(c, k, virt) {
     return box;
   }
   $("modal").hidden = true;
+  if (S.pickRight) endPick(true);
   const o = { kind: "cons", id: k };
   if (S.split && keyOf(S.split) !== keyOf(o)) S.prevSplit = S.split;
   S.split = o; save("mcb_split", null);
@@ -918,6 +927,49 @@ function syncDone(u, added, manual) {
   if (manual) toast(added ? `☁️ Sincronitzat: ${added} missatges nous` : "☁️ Sincronitzat");
   setTimeout(waitLoop, 100);
 }
+// ---- 📲 qui té el node (mcsync 1.3): presència i petició "dona'm el node"
+const DEVID = (() => { let d = localStorage.getItem("mcb_devid"); if (!d) { d = Math.random().toString(36).slice(2, 12); try { localStorage.setItem("mcb_devid", d); } catch (e) {} } return d; })();
+const devNom = () => (matchMedia("(pointer: coarse)").matches ? "el mòbil" : "el PC") + (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) ? " (local)" : "");
+async function presence(on) {
+  const cfg = syncCfg(); if (!cfg?.last || !localStorage.getItem("mcb_sync_ok")) return;
+  try { await sfetch(cfg.last + "/presencia", { method: "POST", headers: { "X-Token": cfg.token, "Content-Type": "application/json" },
+    body: JSON.stringify({ id: DEVID, nom: devNom(), node: S.device?.name || "", on: !!on }) }, 3000); } catch (e) {}
+}
+async function whoHas(names) {
+  const cfg = syncCfg(); if (!cfg || !localStorage.getItem("mcb_sync_ok")) return [];
+  const urls = cfg.last ? [cfg.last] : cfg.urls;
+  for (const u of urls) {
+    try {
+      const r = await sfetch(u + "/presencia", { headers: { "X-Token": cfg.token } }, 2500);
+      if (!r.ok) continue;
+      const j = await r.json();
+      return (j.aparells || []).filter((a) => a.on && a.id !== DEVID && names.includes(a.node));
+    } catch (e) {}
+  }
+  return [];
+}
+async function askNode(a) {
+  const cfg = syncCfg(); $("modal").hidden = true;
+  try {
+    const r = await sfetch(cfg.last + "/demana", { method: "POST", headers: { "X-Token": cfg.token, "Content-Type": "application/json" },
+      body: JSON.stringify({ a: a.id, de: DEVID, nom: devNom() }) }, 3000);
+    if (!r.ok) throw 0;
+  } catch (e) { toast("No s'ha pogut demanar el node a " + a.nom, true); return; }
+  setStatus("Esperant que " + a.nom + " alliberi el node…");
+  toast("📲 Demanat a " + a.nom + ". Connectaré quan l'alliberi.", false, 5000);
+  for (let i = 0; i < 20 && !S.connected; i++) {
+    await sleep(1500);
+    const still = await whoHas([a.node]);
+    if (!still.some((x) => x.id === a.id)) { await sleep(1500); return connect(true); }
+  }
+  if (!S.connected) { setStatus("Desconnectat"); toast(a.nom + " no ha alliberat el node (potser té l'app adormida).", true, 6000); }
+}
+async function gotNodeRequest(d) {
+  if (!S.connected) return;
+  toast("📲 " + (d.nom || "Un altre aparell") + " et demana el node: l'allibero…", false, 5000);
+  await sleep(800);
+  await disconnect();
+}
 // sincronització gairebé instantània: puja cada missatge al moment i queda escoltant el PC (/espera, mcsync 1.2)
 function syncSoon() { if (!syncCfg() || !localStorage.getItem("mcb_sync_ok")) return; clearTimeout(SYNC.soonT); SYNC.soonT = setTimeout(() => doSync("push"), 1500); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -927,12 +979,14 @@ async function waitLoop() {
   try {
     for (;;) {
       const cfg = syncCfg();
-      if (!cfg || !cfg.last || !localStorage.getItem("mcb_sync_ok") || document.visibilityState !== "visible") break;
+      // amb el node connectat escolta també en segon pla, per poder-lo cedir si un altre aparell el demana
+      if (!cfg || !cfg.last || !localStorage.getItem("mcb_sync_ok") || (document.visibilityState !== "visible" && !S.connected)) break;
       try {
-        const r = await sfetch(cfg.last + "/espera?e=" + encodeURIComponent(SYNC.etag || ""), { headers: { "X-Token": cfg.token } }, 35000);
+        const r = await sfetch(cfg.last + "/espera?id=" + DEVID + "&e=" + encodeURIComponent(SYNC.etag || ""), { headers: { "X-Token": cfg.token } }, 35000);
         if (r.status === 404) { SYNC.noWait = true; break; }   // mcsync antic (1.1): queda la sincronització cada 3 minuts
         if (!r.ok) throw 0;
         const j = await r.json();
+        if (j.demana) gotNodeRequest(j.demana);
         if (j.etag && j.etag !== SYNC.etag) {
           while (SYNC.busy) await sleep(500);
           if (j.etag !== SYNC.etag) await doSync("push");
@@ -1283,7 +1337,28 @@ function onTraceFrame(f) {
 
 // ---------------------------------------------------------------- vistes
 const IS_TOUCH = matchMedia("(pointer: coarse)").matches;
+// focus: quina meitat mana quan la pantalla és partida (L esquerra, R dreta)
+function setFocus(f) { if (S.focus === f) return; S.focus = f; document.body.classList.toggle("focR", f === "R"); document.body.classList.toggle("focL", f !== "R"); }
+function navTo(v) {
+  if (splitOn() && S.focus === "R" && ["canals", "directes", "sales", "repetidors"].includes(v)) {
+    S.pickRight = { ret: S.view === "conv" && S.open ? S.open : null, view: S.view };
+    $("pickbar").hidden = false;
+  } else endPick();
+  go(v);
+}
+function endPick(restore) {
+  const pr = S.pickRight; S.pickRight = null; $("pickbar").hidden = true;
+  if (restore && pr) { if (pr.ret) go("conv", pr.ret, true); else go(pr.view || "canals"); }
+}
 function go(view, open, keepPos) {
+  if (S.pickRight && view === "conv" && open) {          // triat des de la barra amb el focus a la dreta → va a la dreta
+    const pr = S.pickRight; S.pickRight = null; $("pickbar").hidden = true;
+    setSplit(open);
+    if (pr.ret) go("conv", pr.ret, true); else go(pr.view === "conv" ? "canals" : pr.view || "canals");
+    setFocus("R"); setTimeout(() => $("msgin2")?.focus(), 60);
+    return;
+  }
+  if (S.pickRight && view !== S.view && !["canals", "directes", "sales", "repetidors"].includes(view)) endPick();
   if (S.view === "conv" && S.open) S.scrollPos[keyOf(S.open)] = $("main").scrollTop;
   if (view === "conv" && open && S.open && S.view === "conv" && keyOf(open) !== keyOf(S.open)) S.prevOpen = S.open;
   else if (view === "conv" && open && S.open && S.view !== "conv" && S._lastConv && keyOf(open) !== keyOf(S._lastConv)) S.prevOpen = S._lastConv;
@@ -1394,7 +1469,8 @@ function render() {
     const po = S.prevOpen && keyOf(S.prevOpen) !== k ? S.prevOpen : null;
     m.querySelector(".convhead").insertAdjacentHTML("beforeend", (po ? `<button class="hb" id="swap" title="Torna a: ${esc(convTitle(po))}">⇄</button>` : "") +
       (WIDE.matches ? `<button class="hb ${splitOn() ? "on" : ""}" id="splitb" title="${splitOn() ? "Tanca la meitat dreta" : "Divideix: una altra conversa a la dreta"}">◫</button>` : "") +
-      `<button class="more" id="more">⋮</button>`);
+      `<button class="more" id="more">⋮</button>` + (splitOn() ? `<button class="hb" id="closel" title="Tanca aquesta conversa">✕</button>` : ""));
+    if ($("closel")) $("closel").onclick = () => go(S.open.kind === "ch" ? "canals" : "directes");
     if (po) $("swap").onclick = () => go("conv", po, true);
     if ($("splitb")) $("splitb").onclick = (e) => { if (splitOn()) { S.split = null; save("mcb_split", null); render(); } else pickSplit(e); };
     $("more").onclick = (e) => { const r = e.target.getBoundingClientRect(); const ev = { clientX: r.right - 220, clientY: r.bottom + 4 };
@@ -1585,7 +1661,7 @@ function renderPane2(fromCons) {
   $("p2swap").hidden = !ps; if (ps) $("p2swap").title = "Torna a: " + convTitle(ps);
   $("p2title").textContent = convTitle(S.split);
   if (S.split.kind === "cons") {
-    p.querySelector(".p2comp").hidden = true; $("p2pick").hidden = true;
+    p.querySelector(".p2comp").hidden = true; $("p2pick").hidden = true; $("p2more").hidden = true;
     if (!fromCons && l.dataset.cons !== S.split.id) {
       const c = S.contacts.find((x) => hex(x.publicKey, 6) === S.split.id);
       if (c && S.connected) openConsole(c); else { S.split = null; renderPane2(); }
@@ -1593,7 +1669,7 @@ function renderPane2(fromCons) {
     return;
   }
   if (l.dataset.cons) { delete l.dataset.cons; l.classList.remove("cons"); l.innerHTML = ""; }
-  p.querySelector(".p2comp").hidden = false; $("p2pick").hidden = false;
+  p.querySelector(".p2comp").hidden = false; $("p2pick").hidden = false; $("p2more").hidden = false;
   const k = keyOf(S.split), arr = S.msgs[k] || [];
   const near = l.scrollHeight - l.scrollTop - l.clientHeight < 80, prev = l.scrollTop;
   l.innerHTML = `<div class="p2msgs">${arr.length ? arr.map((x, i) => daySep(arr[i - 1], x) + msgHtml(x, i)).join("") : `<p class="dim center">Encara no hi ha missatges.</p>`}</div>`;
@@ -1628,6 +1704,8 @@ window.addEventListener("DOMContentLoaded", () => {
   addEventListener("hashchange", () => { takeSyncHash(); if (S.view === "node") render(); });   // QR escanejat amb l'app ja oberta
   setTimeout(() => autoSync("load"), 2000);
   setInterval(() => { if (document.visibilityState === "visible") autoSync("timer"); }, 180000);
+  setInterval(() => { if (S.connected) presence(true); }, 60000);
+  window.addEventListener("pagehide", () => { if (S.connected) { const c = syncCfg(); if (c?.last) try { fetch(c.last + "/presencia", { method: "POST", keepalive: true, headers: { "X-Token": c.token, "Content-Type": "application/json" }, body: JSON.stringify({ id: DEVID, nom: devNom(), node: S.device?.name || "", on: false }), targetAddressSpace: tas(c.last) }); } catch (e) {} } });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { autoSync("visible"); setTimeout(waitLoop, 3000); } });
   setTimeout(() => checkVersion(false), 6000);
   setInterval(() => checkVersion(false), 6 * 3600 * 1000);
@@ -1643,12 +1721,22 @@ window.addEventListener("DOMContentLoaded", () => {
   $("connbtn").onclick = () => (S.connected ? disconnect() : connect());
   $("node").style.cursor = "pointer"; $("node").title = "Informació del meu node";
   $("node").onclick = $("node").oncontextmenu = (e) => { e.preventDefault(); selfInfo(); };
-  document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => go(b.dataset.v)));
+  document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => navTo(b.dataset.v)));
+  $("pickbar-x").onclick = () => endPick(true);
+  // qui té el focus: clic o focus dins de cada meitat
+  document.addEventListener("pointerdown", (e) => { if (!splitOn()) return; if (e.target.closest("#pane2")) setFocus("R"); else if (e.target.closest("#col1")) setFocus("L"); }, true);
+  document.addEventListener("focusin", (e) => { if (!splitOn()) return; if (e.target.closest("#pane2")) setFocus("R"); else if (e.target.closest("#col1")) setFocus("L"); });
+  setFocus("L");
   $("send").onclick = () => sendMsg();
   $("send2").onclick = () => { S.stick2 = true; sendMsg(S.split, $("msgin2"), updCount2); };
   $("msgin2").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); S.stick2 = true; sendMsg(S.split, $("msgin2"), updCount2); } });
   $("msgin2").addEventListener("input", updCount2);
   $("p2close").onclick = () => { S.prevSplit = null; S.split = null; save("mcb_split", null); render(); };
+  $("p2more").onclick = (e) => {
+    const o = S.split; if (!o) return; const r = e.currentTarget.getBoundingClientRect(), ev = { clientX: r.right - 220, clientY: r.bottom + 4 };
+    if (o.kind === "ch") menuChannel(ev, o.id);
+    else if (o.kind === "dm") { const c = S.contacts.find((x) => hex(x.publicKey, 6) === o.id); if (c) menuContact(ev, c); }
+  };
   $("p2swap").onclick = () => {
     const ps = S.prevSplit; if (!ps) return;
     if (ps.kind === "cons") { const c = S.contacts.find((x) => hex(x.publicKey, 6) === ps.id); if (c && S.connected) openConsole(c); return; }

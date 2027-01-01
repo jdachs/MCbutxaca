@@ -16,7 +16,7 @@ import base64, hashlib, hmac, json, mimetypes, os, secrets, socket, sys, time, w
 import threading, urllib.parse
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
-VERSIO = "1.2"
+VERSIO = "1.3"
 PORT = 8770
 APP_URL = "https://jdachs.github.io/MCbutxaca/"
 MAX_BYTES = 20 * 1024 * 1024
@@ -90,6 +90,9 @@ def ips():
 CANVI = threading.Condition()
 ESTAT = {"etag": None}
 BLOC = threading.Lock()
+# presència (qui té el node connectat) i peticions "dona'm el node" entre aparells (només en memòria)
+PRES = {}      # id -> {"id","nom","node","on","t"}
+DEMANA = {}    # id destinatari -> {"de","nom","t"}
 
 
 def etag_of(b):
@@ -464,7 +467,7 @@ class H(BaseHTTPRequestHandler):
 
     def cors(self):
         self.send_header("Access-Control-Allow-Origin", self.headers.get("Origin") or "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, PUT, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Token, If-Match, If-None-Match")
         self.send_header("Access-Control-Expose-Headers", "ETag")
         self.send_header("Access-Control-Allow-Private-Network", "true")
@@ -510,14 +513,25 @@ class H(BaseHTTPRequestHandler):
                 return self.envia(401, b'{"error":"clau"}')
             q = urllib.parse.parse_qs(self.path.partition("?")[2])
             vist = (q.get("e") or [""])[0]
+            jo = (q.get("id") or [""])[0][:40]
             with CANVI:
                 if ESTAT["etag"] is None:
                     ESTAT["etag"] = etag_of(llegeix())
                 fi = time.time() + 25
-                while ESTAT["etag"] == vist and time.time() < fi:
+                while ESTAT["etag"] == vist and not (jo and jo in DEMANA) and time.time() < fi:
                     CANVI.wait(fi - time.time())
                 et = ESTAT["etag"]
-            return self.envia(200, json.dumps({"etag": et, "canvi": et != vist}).encode(), extra={"ETag": et})
+                dm = DEMANA.pop(jo, None) if jo else None
+            r = {"etag": et, "canvi": et != vist}
+            if dm and time.time() - dm["t"] < 60:
+                r["demana"] = dm
+            return self.envia(200, json.dumps(r).encode(), extra={"ETag": et})
+        if p == "/presencia":
+            if not self.autoritzat():
+                return self.envia(401, b'{"error":"clau"}')
+            ara = time.time()
+            vius = [v for v in PRES.values() if ara - v["t"] < 150]
+            return self.envia(200, json.dumps({"ara": ara, "aparells": vius}).encode())
         if p == "/emparella" or (p == "/" and not TE_APP):
             if not self.local():
                 return self.envia(403, "Només des del mateix PC".encode(), "text/plain; charset=utf-8")
@@ -535,6 +549,35 @@ class H(BaseHTTPRequestHandler):
                 with open(full, "rb") as f:
                     return self.envia(200, f.read(), ctype)
         self.envia(404, b'{"error":"no"}')
+
+    def do_POST(self):
+        p = self.path.split("?")[0]
+        if p not in ("/presencia", "/demana"):
+            return self.envia(404, b'{"error":"no"}')
+        if not self.autoritzat():
+            return self.envia(401, b'{"error":"clau"}')
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 4096:
+            return self.envia(413, b'{"error":"mida"}')
+        try:
+            d = json.loads(self.rfile.read(n))
+            assert isinstance(d, dict)
+        except Exception:
+            return self.envia(400, b'{"error":"json"}')
+        s = lambda k, m=60: str(d.get(k) or "")[:m]
+        if p == "/presencia":
+            if not s("id"):
+                return self.envia(400, b'{"error":"id"}')
+            PRES[s("id", 40)] = {"id": s("id", 40), "nom": s("nom"), "node": s("node"), "on": bool(d.get("on")), "t": time.time()}
+            return self.envia(200, b'{"ok":true}')
+        a = s("a", 40)
+        if not a:
+            return self.envia(400, b'{"error":"a"}')
+        with CANVI:
+            DEMANA[a] = {"de": s("de", 40), "nom": s("nom"), "t": time.time()}
+            CANVI.notify_all()
+        log("petició de node: %s demana a %s" % (s("nom"), a))
+        return self.envia(200, b'{"ok":true}')
 
     def do_PUT(self):
         if self.path.split("?")[0] != "/dades":

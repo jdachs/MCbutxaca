@@ -1,6 +1,6 @@
 {
-  "version": "2.21",
-  "date": "2026-12-31",
-  "notes": "El botó de dalt diu «Connectant…» en vermell mentre connecta.",
+  "version": "2.22",
+  "date": "2027-01-01",
+  "notes": "📲 Demana el node a l'altre aparell, pantalla partida millorada (⋮ i ✕ a les dues meitats, la barra de baix va a la meitat activa). Cal mcsync 1.3.",
   "zip": "https://github.com/jdachs/MCbutxaca/archive/refs/heads/main.zip"
 }

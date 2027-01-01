@@ -2,6 +2,12 @@
 
 Totes les versions són de desembre del 2026.
 
+## v2.22
+- 📲 **Demana el node a l'altre aparell:** si en prémer Connecta el node el té l'altre aparell (PC o mòbil), surt «el té el PC · Demana-li»; l'altre el deixa anar sol en un segon i aquest connecta. Cal **mcsync 1.3** i que tots dos estiguin emparellats.
+- ◫ Pantalla partida: ⇄ i ◫ passen a la dreta de la capçalera, al costat del ⋮; ✕ per tancar la conversa de l'esquerra; ⋮ també a la meitat dreta.
+- ◫ La **barra de baix va a la meitat que té el focus**: amb el quadre de la dreta actiu, la conversa que triïs s'obre a la dreta (l'esquerra es queda com estava). La meitat activa es veu una mica més clara.
+- mcsync 1.3: presència (qui té el node) i peticions entre aparells.
+
 ## v2.21
 - El botó de dalt diu **«Connectant…»** en vermell mentre busca o connecta el node, i no es pot prémer fins que acaba. Quan ja és connectat, canvia a «Desconnecta» al moment.
 
