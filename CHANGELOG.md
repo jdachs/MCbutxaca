@@ -2,6 +2,9 @@
 
 Totes les versions són de desembre del 2026.
 
+## v2.23.1
+- Si el Chrome no dona la llista de nodes autoritzats (getDevices desactivat), el node ja connectat en aquesta sessió es torna a connectar sense passar pel selector.
+
 ## v2.23
 - 🔌 **Reconnexió intel·ligent:** si la connexió cau sola (o el PC es desperta de l'hivernació), comprova si el node encara respon i reconnecta de zero; reintenta durant un temps configurable (Node → 🧩 Altres, per defecte 10 min) amb esperes creixents. Si desconnectes amb el botó, no reconnecta mai sola.
 - 🔑 Consola: si el repetidor no respon a dues ordres seguides, surt **«Torna a entrar»** (la sessió d'admin es perd si el repetidor es reinicia).

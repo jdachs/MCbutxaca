@@ -7,7 +7,7 @@ import Packet from "@liamcottle/meshcore.js/src/packet.js";
 import { ecb } from "@noble/ciphers/aes";
 import { sha256 } from "@noble/hashes/sha256";
 
-const VERSION = "2.23";
+const VERSION = "2.23.1";
 const $ = (id) => document.getElementById(id);
 const hex = (b, n) => Array.from(b.slice(0, n ?? b.length)).map((x) => x.toString(16).padStart(2, "0")).join("");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -409,6 +409,8 @@ async function connect(retry) {
   if (!navigator.bluetooth) { toast("Aquest navegador no té Web Bluetooth. Fes servir Chrome.", true); return; }
   let known = [];
   try { if (navigator.bluetooth.getDevices) known = (await navigator.bluetooth.getDevices()).filter((d) => d.name); } catch (e) {}
+  // sense getDevices (flag del Chrome desactivat): com a mínim, el node d'aquesta sessió no torna a passar pel selector
+  if (!known.length && S.device) known = [S.device];
   if (!known.length) return newNode();
   const last = localStorage.getItem("mcb_devname");
   known.sort((a, b) => (b.name === last) - (a.name === last));
