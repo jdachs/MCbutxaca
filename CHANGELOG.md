@@ -1,6 +1,16 @@
 # Registre de canvis · Registro de cambios
 
-Totes les versions són de desembre del 2026.
+Totes les versions, fins a la 2.23.1, són de desembre del 2026.
+
+## v2.24 (gener del 2027)
+- 📣 **Advert automàtic del node** (Node → 🧩 Altres): inundat cada 12 h per defecte, o cada 24 h, zero hop o mai. S'envia mentre l'app hi està connectada, i en connectar si ja toca. L'hora de l'últim (també dels fets a mà) es comparteix entre aparells sincronitzats, perquè no se'n facin dos. La targeta del node mostra quan va ser l'últim.
+- 🧰 **Avançat a la consola:** dreceres d'ordres del ZephtaCore per grups (sistema, ràdio/CAD/LBT, veïns, filtres, Meshtastic, ajustos, adverts) i enllaç al manual d'ordres. Les que necessiten un valor s'escriuen a la línia perquè les completis.
+- ⚠️ **Perill:** apagar, canviar la ràdio, mode flash, mode off-grid, clau privada i esborrat de fàbrica, amb doble confirmació: un avís per entrar a la secció i un altre per a cada ordre, que explica què fa i si es pot desfer.
+- Capçaleres amb els botons en **llocs fixos** ([⇄][◫][⋮][✕] a l'esquerra, [⇄][⇅][⋮][✕] a la dreta): si un no toca, el lloc queda buit i els altres no es mouen.
+- Al PC, la pestanya **Node** i les llistes tenen una **✕** a dalt (i **Esc**) per tornar a la conversa on eres.
+- 💡 Si el Chrome no té activat l'ajust que recorda el node, surt un consell amb un botó per **copiar l'adreça de l'ajust**. Enllaç **📖 Consells i solucions** a la pantalla d'inici i a Node.
+- 👥 El node avisa quan **recicla contactes** perquè la llista és plena (els preferits no es toquen): la targeta del node ho compta, i s'ha acabat el soroll «unhandled frame: code=143» a la consola del navegador.
+- README: ajust recomanat del Chrome i secció **Problemes freqüents i solucions** (ca/es).
 
 ## v2.23.1
 - Si el Chrome no dona la llista de nodes autoritzats (getDevices desactivat), el node ja connectat en aquesta sessió es torna a connectar sense passar pel selector.

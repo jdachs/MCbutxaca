@@ -1,6 +1,6 @@
 {
-  "version": "2.23.1",
+  "version": "2.24",
   "date": "2027-01-01",
-  "notes": "Reconnexió en despertar el PC, 🔑 Torna a entrar a la consola, subtítol amb la conversa del ⇄, Esc tanca les llistes i ⏱ corregit.",
+  "notes": "Advert automàtic cada 12/24 h, 🧰 Avançat a la consola (amb ⚠️ Perill), botons de capçalera fixos, ✕/Esc a Node, consells i ajust del Chrome, contactes reciclats.",
   "zip": "https://github.com/jdachs/MCbutxaca/archive/refs/heads/main.zip"
 }

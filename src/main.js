@@ -7,7 +7,7 @@ import Packet from "@liamcottle/meshcore.js/src/packet.js";
 import { ecb } from "@noble/ciphers/aes";
 import { sha256 } from "@noble/hashes/sha256";
 
-const VERSION = "2.23.1";
+const VERSION = "2.24";
 const $ = (id) => document.getElementById(id);
 const hex = (b, n) => Array.from(b.slice(0, n ?? b.length)).map((x) => x.toString(16).padStart(2, "0")).join("");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -37,7 +37,7 @@ const S = {
 };
 
 function load(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } }
-const LWW = { mcb_pins: 1, mcb_favs: 1, mcb_cons_hist: 1 };   // per sincronitzar: guanya el canvi mes recent
+const LWW = { mcb_pins: 1, mcb_favs: 1, mcb_cons_hist: 1, mcb_advauto: 1 };   // per sincronitzar: guanya el canvi mes recent
 function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); if (LWW[k]) localStorage.setItem(k + "_t", String(Date.now())); } catch (e) {} }
 function persist() { save("mcb_msgs", S.msgs); save("mcb_unread", S.unread); }
 
@@ -351,8 +351,8 @@ function repeatersIn(text) {
 }
 function generalItems() {
   return [
-    { t: "📣 Advert (zero hop)", dis: !S.connected, f: async () => { try { await S.conn.sendZeroHopAdvert(); toast("Advert enviat (zero hop)"); } catch (x) { toast("Error", true); } } },
-    { t: "📣 Advert inundat", dis: !S.connected, f: async () => { try { await S.conn.sendFloodAdvert(); toast("Advert inundat enviat"); } catch (x) { toast("Error", true); } } },
+    { t: "📣 Advert (zero hop)", dis: !S.connected, f: async () => { try { await sendAdvert(false); } catch (x) { toast("Error", true); } } },
+    { t: "📣 Advert inundat", dis: !S.connected, f: async () => { try { await sendAdvert(true); } catch (x) { toast("Error", true); } } },
     "-",
     { t: "🔋 Actualitza bateria", dis: !S.connected, f: async () => { await refreshBattery(); render(); toast("Bateria actualitzada"); } },
     { t: "🔄 Recarrega contactes i canals", dis: !S.connected, f: async () => { await refreshAll(); render(); toast("Actualitzat"); } },
@@ -404,9 +404,24 @@ function menuMsg(e, key, i) {
 // ---------------------------------------------------------------- connexio
 // Connecta: mira els nodes que el navegador ja coneix. Un de lliure a l'abast → directe; diversos → pregunta;
 // cap → s'atura (no busca més fins que tornis a prémer). "Cercar node nou" obre el selector del Chrome.
+// ---------------------------------------------------------------- consells: flag del Chrome i README
+const FLAG_URL = "chrome://flags/#enable-web-bluetooth-new-permissions-backend";
+const helpUrl = () => (IS_LOCAL ? "README.md#problemes" : "https://github.com/jdachs/MCbutxaca#problemes");
+const noGD = () => !!navigator.bluetooth && typeof navigator.bluetooth.getDevices !== "function";
+function tipsHtml() {
+  return (noGD() ? `<div class="card tip"><b>💡 Connexió automàtica desactivada al Chrome</b><br><small class="dim">Sense aquest ajust el node no es recorda entre sessions: cada Connecta obre el selector i, si la connexió cau, no sempre reconnecta sol. Enganxa l'adreça a la barra del Chrome, posa l'opció a <b>Enabled</b> i prem <b>Relaunch</b>.</small>
+    <div class="flagrow"><code>${FLAG_URL}</code><button class="qb" data-copyflag>📋 Copia</button></div></div>` : "") +
+    `<p class="center"><a class="lnk" href="${helpUrl()}" target="_blank" rel="noopener">📖 Consells i solucions</a></p>`;
+}
+function wireTips(root) {
+  root.querySelectorAll("[data-copyflag]").forEach((b) => (b.onclick = async () => {
+    try { await navigator.clipboard.writeText(FLAG_URL); toast("Copiada: enganxa-la a la barra d'adreces del Chrome"); } catch (e) { toast("No s'ha pogut copiar: escriu-la a mà", true); }
+  }));
+}
 async function connect(retry) {
   S.manualDisc = false;
   if (!navigator.bluetooth) { toast("Aquest navegador no té Web Bluetooth. Fes servir Chrome.", true); return; }
+  if (noGD() && !S._gdTip) { S._gdTip = true; setTimeout(() => toast("💡 Perquè connecti sol la propera vegada, activa l'ajust del Chrome que trobaràs a la pestanya Node.", false, 7000), 4000); }
   let known = [];
   try { if (navigator.bluetooth.getDevices) known = (await navigator.bluetooth.getDevices()).filter((d) => d.name); } catch (e) {}
   // sense getDevices (flag del Chrome desactivat): com a mínim, el node d'aquesta sessió no torna a passar pel selector
@@ -489,7 +504,11 @@ function wire(conn) {
 
   // el trace el llegim nosaltres (la llibreria nomes entén hashes d'1 byte)
   conn.onTraceDataPush = () => {};
-  conn.on("rx", (f) => { if (f[0] === C.PushCodes.TraceData) onTraceFrame(f); });
+  conn.on("rx", (f) => {
+    if (f[0] === C.PushCodes.TraceData) onTraceFrame(f);
+    else if (f[0] === 0x8F && f.length >= 33) onContactDeleted(f.slice(1, 33));   // el node ha reciclat un contacte (llista plena)
+    else if (f[0] === 0x90) onContactsFull();
+  });
 
   conn.on("connected", async () => {
     S.connAt = Date.now();
@@ -504,6 +523,7 @@ function wire(conn) {
       presence(true); setTimeout(waitLoop, 500);
       recordBatt(true);
       setTimeout(() => autoSync("connect"), 2500);
+      setTimeout(advCheck, 25000);   // després de sincronitzar, per saber si un altre aparell ja l'ha fet
       if (!S._restored) {   // en tornar d'un reinici (el Xiaomi tanca el Chrome), torna on eres
         S._restored = true;
         try {
@@ -532,6 +552,16 @@ function wire(conn) {
   conn.on(C.PushCodes.Advert, onAdvert);
   conn.on(C.PushCodes.NewAdvert, onAdvert);
 }
+
+// ---------------------------------------------------------------- llista de contactes plena (ZephtaCore/MeshCore 1.19)
+function onContactDeleted(pk) {
+  const h = hex(pk, 6), i = S.contacts.findIndex((c) => hex(c.publicKey, 6) === h);
+  if (i >= 0) S.contacts.splice(i, 1);
+  S.recycled = (S.recycled || 0) + 1;
+  clearTimeout(S._recT); S._recT = setTimeout(render, 1500);
+}
+function onContactsFull() { if (S._fullWarned) return; S._fullWarned = true; toast("La llista de contactes del node és plena: els contactes nous substitueixen els més antics (els preferits es conserven).", false, 7000); }
+{ const cl = console.log; console.log = (...a) => { if (typeof a[0] === "string" && /^unhandled frame: code=(143|144)$/.test(a[0])) return; cl(...a); }; }
 
 let recT = null;
 // només si la connexió ha caigut sola: reintents durant una finestra de temps (Node → 🧩 Altres), cada cop més espaiats
@@ -583,6 +613,24 @@ async function refreshBattery(force) {
 // ---------------------------------------------------------------- historial de bateria (nomes mentre hi ha connexio)
 const battIv = () => +(localStorage.getItem("mcb_batt_iv") || 120);   // minuts entre mesures
 const selfKey = () => (S.self ? hex(S.self.publicKey, 6) : null);
+// ---------------------------------------------------------------- advert automàtic (el companion no en fa sol)
+const ADV_OPTS = { off: "No", f12: "Inundat cada 12 h", f24: "Inundat cada 24 h", z12: "Zero hop cada 12 h", z24: "Zero hop cada 24 h" };
+const advMode = () => { const m = load("mcb_advauto", "f12"); return ADV_OPTS[m] ? m : "f12"; };
+let advLast = load("mcb_advlast", {});   // {clau del node: ms de l'últim advert propi}, compartit entre aparells
+async function sendAdvert(flood, auto) {
+  await (flood ? S.conn.sendFloodAdvert() : S.conn.sendZeroHopAdvert());
+  const k = selfKey(); if (k) { advLast[k] = Date.now(); save("mcb_advlast", advLast); syncSoon(); }
+  toast((auto ? "📣 Advert automàtic enviat" : "Advert enviat") + (flood ? " (inundat)" : " (zero hop)"));
+}
+let advBusy = false;
+async function advCheck() {
+  const m = advMode(); if (m === "off" || !S.connected || !S.self || advBusy) return;
+  if (S.connAt && Date.now() - S.connAt < 20000) return;   // deixa acabar la càrrega inicial
+  const last = advLast[selfKey()] || 0, iv = (m.endsWith("24") ? 24 : 12) * 3600000;
+  if (Date.now() - last < iv) return;
+  advBusy = true;
+  try { await sendAdvert(m[0] === "f", true); } catch (e) {} finally { advBusy = false; }
+}
 function recordBatt(force) {
   const k = selfKey(); if (!k || !S.battMv) return;
   const arr = (S.battH[k] ||= []), last = arr[arr.length - 1], t = now();
@@ -715,6 +763,36 @@ function findVirtual() {
     chats.find((c) => nm && c.advName.startsWith("v") && c.advName.slice(1).trim() === nm.trim()) || null;
 }
 const isVirtual = (c) => !!c && !!findVirtual() && hex(findVirtual().publicKey) === hex(c.publicKey);
+// ---------------------------------------------------------------- 🧰 Avançat: dreceres d'ordres ZephtaCore (manual: docs/CLI_commands.md)
+const ZTC_MAN = "https://github.com/xejarque/ZephtaCore/blob/master/docs/CLI_commands.md";
+// [text, ordre]: "|" separa ordres seguides; una ordre acabada en espai s'escriu a la línia per completar-la, no s'envia
+function advGroups(virt) {
+  return virt ? [
+    ["ℹ️ Sistema", [["zc.info", "zc.info"], ["zc.stats", "zc.stats"], ["power", "power"], ["ver", "ver"], ["clock", "clock"], ["🔄 reboot", "reboot"]]],
+    ["📻 Ràdio", [["CAD", "get cad.stats"], ["LBT", "get lbt.stats"], ["TX stalls", "zc.tx.stalls"], ["txdelay", "get txdelay"]]],
+    ["👥 Veïns", [["MeshCore", "mc.neighbors"], ["MeshCore recents", "mc.neighbors recent"], ["Meshtastic", "mt.neighbors"]]],
+    ["🟢 Meshtastic", [["mt.stats", "mt.stats"], ["canals", "mt.channel"], ["trace…", "mt.trace "]]],
+    ["⚙️ Ajustos", [["hora pantalla +1", "set tz.offset 1"], ["calibra bateria…", "set adc.multiplier target "], ["avís bateria…", "set v.batteryalert "], ["autoapagat…", "zc.autoshutdown "], ["estalvi energia", "powersaving"], ["🔙 surt d'off-grid", "set repeat off"]]],
+    ["📣 Adverts", [["inundat", "advert"], ["zero hop", "advert.zerohop"]]],
+  ] : [
+    ["ℹ️ Sistema", [["zc.info", "zc.info"], ["zc.stats", "zc.stats"], ["power", "power"], ["ver", "ver"], ["clock", "clock"], ["bateria baixa", "get lowbatt"], ["🔄 reboot", "reboot"]]],
+    ["📻 Ràdio", [["CAD", "get cad.stats"], ["LBT", "get lbt.stats"], ["TX stalls", "zc.tx.stalls"], ["txdelay", "get txdelay"], ["dc.restarts", "get dc.restarts"]]],
+    ["👥 Veïns", [["MeshCore", "mc.neighbors"], ["recents", "mc.neighbors recent"], ["Meshtastic", "mt.neighbors"], ["salts", "mc.hopstats"], ["relays", "mc.relays"]]],
+    ["🧹 Filtres", [["filter", "filter"], ["morts", "filter dead"], ["top", "filter top"], ["fw.stats", "mc.fw.stats"]]],
+    ["🟢 Meshtastic", [["mt.stats", "mt.stats"], ["relay", "mt.relay"], ["zerohop", "mt.zerohop"]]],
+    ["📣 Adverts", [["inundat", "advert"], ["zero hop", "advert.zerohop"], ["intervals", "get flood.advert.interval|get advert.interval"]]],
+  ];
+}
+// [text, ordre, què fa, es pot desfer?, només node propi]
+const DANGER = [
+  ["⏻ Apaga el node", "poweroff", "Apaga el node del tot. No es pot tornar a encendre a distància: cal prémer el botó o treure i tornar a posar l'alimentació.", "No a distància", 0],
+  ["🏕 Mode off-grid", "set repeat on", "Passa el node a la freqüència off-grid (869,495 MHz) i el fa repetir com un repetidor petit. Deixes de sentir la xarxa normal.", "Sí: «set repeat off» (també a ⚙️ Ajustos)", 1],
+  ["📻 Canvia la ràdio…", "set radio ", "Canvia freqüència, ample de banda, SF i CR (format: 869.618,62.5,7,6). Cal reiniciar. Amb valors equivocats el node queda fora de la xarxa.", "Només si encara el pots manar (USB o app)", 0],
+  ["💾 Mode flash (DFU)", "start dfu", "Reinicia el node en mode de descàrrega per gravar firmware. Queda mut fins que el gravis o el reiniciïs amb el botó.", "Cal accés físic", 0],
+  ["🔑 Mostra la clau privada", "get prv.key", "Mostra la clau privada del node (128 xifres hex). Amb aquesta clau qualsevol pot fer-se passar pel teu node: no la comparteixis mai ni la enviïs per cap canal. Desa-la en un lloc segur.", "—", 1],
+  ["🔑 Canvia la clau privada…", "set prv.key ", "Substitueix la identitat del node per una altra clau (128 xifres hex). Els teus contactes el veuran com un node diferent si no és la mateixa clau d'abans.", "Només si tens la clau antiga desada", 1],
+  ["🧨 Esborra-ho tot (fàbrica)", "erase", "Esborra identitat, contactes, canals i ajustos, i reinicia. El node torna com nou, amb una identitat nova.", "No", 1],
+];
 function openConsole(c) {
   const k = hex(c.publicKey, 6); CONS.k = k; CONS.c = c;
   const virt = isVirtual(c);
@@ -749,7 +827,11 @@ function openConsole(c) {
     ["ping → " + ph, "mc.ping.trigger " + ph], ["ping → /ping", "mc.ping.trigger /ping"],
     ["🕐 Sincronitza rellotge", "clock sync"], ["👥 Sala ON", "mc.room.enable on"], ["🚫 Sala OFF", "mc.room.enable off"], ["🔄 Reinicia el node", "reboot"]] : [["🕐 Sincronitza rellotge", "clock sync"], ["🔄 Reinicia el node", "reboot"]];
   box.innerHTML = `<div class="qbtns">${QB.map(([t, cmd]) => `<button class="qb" data-cmd="${esc(cmd)}" title="${esc(cmd)}">${esc(t)}</button>`).join("")}
+      <button class="qb ${load("mcb_advcons", false) ? "on" : ""}" id="advtog" title="Dreceres d'ordres del ZephtaCore">🧰 Avançat</button>
       ${virt ? "" : `<label class="xp"><input type="checkbox" id="xpchk" ${expert ? "checked" : ""}> Mode expert</label>`}</div>
+    ${load("mcb_advcons", false) ? `<div class="advp">${advGroups(virt).map(([g, l]) => `<div class="advg"><span class="advt">${g}</span>${l.map(([t, cmd]) => `<button class="qb" ${cmd.endsWith(" ") ? `data-fill="${esc(cmd)}"` : `data-cmd="${esc(cmd)}"`} title="${esc(cmd.trim())}">${esc(t)}</button>`).join("")}</div>`).join("")}
+      <div class="advg"><button class="qb warn" id="dangtog">⚠️ Perill</button><a class="lnk small" href="${ZTC_MAN}" target="_blank" rel="noopener">📖 Manual d'ordres</a></div>
+      ${CONS.danger === k ? `<div class="advg dang"><span class="advt">⚠️</span>${DANGER.filter((d) => virt || !d[4]).map((d, i) => `<button class="qb warn" data-dang="${DANGER.indexOf(d)}" title="${esc(d[1].trim())}">${esc(d[0])}</button>`).join("")}</div>` : ""}</div>` : ""}
     ${expert && !virt ? `<div class="qbtns xpb">${XB.map(([t, cmd]) => `<button class="qb warn" data-xcmd="${esc(cmd)}" title="${esc(cmd)}">${esc(t)}</button>`).join("")}</div>` : ""}
     <div id="consout" class="consout"></div>
     <div class="consin"><span>&gt;</span><input id="conscmd" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="comanda (p. ex. zc.info, help mc.room)"></div>
@@ -778,6 +860,18 @@ function openConsole(c) {
     sendSeq(b.dataset.xcmd); inp.focus();
   }));
   if ($("xpchk")) $("xpchk").onchange = (e) => { save("mcb_expert", e.target.checked); openConsole(c); };
+  $("advtog").onclick = () => { save("mcb_advcons", !load("mcb_advcons", false)); CONS.danger = null; openConsole(c); };
+  box.querySelectorAll("[data-fill]").forEach((b) => (b.onclick = () => { inp.value = b.dataset.fill; inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }));
+  if ($("dangtog")) $("dangtog").onclick = () => {
+    if (CONS.danger === k) { CONS.danger = null; openConsole(c); return; }
+    if (!confirm("⚠️ Estàs accedint a ordres que podrien inutilitzar el teu node.\n⚠️ Estás accediendo a órdenes que podrían inutilizar tu nodo.\n\nCada ordre et demanarà una altra confirmació. Continuar?")) return;
+    CONS.danger = k; openConsole(c);
+  };
+  box.querySelectorAll("[data-dang]").forEach((b) => (b.onclick = () => {
+    const [t, cmd, what, undo] = DANGER[+b.dataset.dang];
+    if (!confirm(`${t}\n\n${what}\n\nEs pot desfer: ${undo}\n\n${cmd.endsWith(" ") ? "S'escriurà «" + cmd.trim() + "» a la línia perquè el completis." : "S'enviarà «" + cmd + "» a " + c.advName + "."} Segur?`)) return;
+    if (cmd.endsWith(" ")) { inp.value = cmd; inp.focus(); } else { send(cmd); }
+  }));
   inp.onkeydown = async (e) => {
     if (e.key === "ArrowUp") { e.preventDefault(); if (CONS.hist.length) { CONS.hi = Math.min(CONS.hi + 1, CONS.hist.length - 1); inp.value = CONS.hist[CONS.hist.length - 1 - CONS.hi]; } }
     else if (e.key === "ArrowDown") { e.preventDefault(); CONS.hi = Math.max(CONS.hi - 1, -1); inp.value = CONS.hi < 0 ? "" : CONS.hist[CONS.hist.length - 1 - CONS.hi]; }
@@ -902,7 +996,8 @@ function findServer(cfg) {
 }
 function syncBlob() {
   return { app: "MCbutxaca", v: 1, msgs: S.msgs, pins: S.pins, pinsT: lwwT("mcb_pins"), favs: S.favs, favsT: lwwT("mcb_favs"),
-    hist: CONS.hist, histT: lwwT("mcb_cons_hist"), batt: S.battH, battR: S.battR, battN: S.battN };
+    hist: CONS.hist, histT: lwwT("mcb_cons_hist"), batt: S.battH, battR: S.battR, battN: S.battN,
+    advA: advMode(), advAT: lwwT("mcb_advauto"), advL: advLast };
 }
 function syncMerge(r) {
   const added = mergeMsgs(S.msgs, r.msgs || {});
@@ -911,6 +1006,8 @@ function syncMerge(r) {
   take("mcb_favs", r.favs, r.favsT, (a) => (S.favs = a));
   take("mcb_cons_hist", r.hist, r.histT, (a) => { CONS.hist.length = 0; CONS.hist.push(...a); });
   mergeBatt(r.batt, r.battR, r.battN);
+  if (r.advA && ADV_OPTS[r.advA] && (r.advAT || 0) > lwwT("mcb_advauto")) { localStorage.setItem("mcb_advauto", JSON.stringify(r.advA)); localStorage.setItem("mcb_advauto_t", String(r.advAT)); }
+  if (r.advL && typeof r.advL === "object") { let ch = 0; for (const [k, t] of Object.entries(r.advL)) if (+t > (advLast[k] || 0)) { advLast[k] = +t; ch = 1; } if (ch) save("mcb_advlast", advLast); }
   persist();
   return added;
 }
@@ -1370,10 +1467,12 @@ function onTraceFrame(f) {
 
 // ---------------------------------------------------------------- vistes
 const IS_TOUCH = matchMedia("(pointer: coarse)").matches;
+const LISTV = ["canals", "directes", "sales", "repetidors", "node"];   // vistes de llista: Esc i ✕ tornen a la conversa d'abans
+function backToConv() { if (S.pickRight) { endPick(true); return true; } if (!S.listFrom) return false; const lf = S.listFrom; S.listFrom = null; go("conv", lf, true); return true; }
 // focus: quina meitat mana quan la pantalla és partida (L esquerra, R dreta)
 function setFocus(f) { if (S.focus === f) return; S.focus = f; document.body.classList.toggle("focR", f === "R"); document.body.classList.toggle("focL", f !== "R"); }
 function navTo(v) {
-  S.listFrom = S.view === "conv" && S.open ? S.open : (["canals", "directes", "sales", "repetidors"].includes(S.view) ? S.listFrom : null);
+  S.listFrom = S.view === "conv" && S.open ? S.open : (LISTV.includes(S.view) ? S.listFrom : null);
   if (splitOn() && S.focus === "R" && ["canals", "directes", "sales", "repetidors"].includes(v)) {
     S.pickRight = { ret: S.view === "conv" && S.open ? S.open : null, view: S.view };
     $("pickbar").hidden = false;
@@ -1428,8 +1527,8 @@ function render() {
   if (!S.connected && !S.self && S.view !== "node") {
     m.innerHTML = `<div class="empty"><div class="big">📡</div><p>Prem <b>Connecta</b> i tria el teu node MeshCore.</p>
       <p class="dim">Si l'app oficial està connectada al node, desconnecta-la abans.</p>
-      <p class="dim small">Per exportar o importar l'historial no cal connectar: pestanya ⚙️ Node.</p><p class="dim small">MCbutxaca v${VERSION}</p></div>`;
-    $("composer").hidden = true; return;
+      <p class="dim small">Per exportar o importar l'historial no cal connectar: pestanya ⚙️ Node.</p>${tipsHtml()}<p class="dim small">MCbutxaca v${VERSION}</p></div>`;
+    wireTips(m); $("composer").hidden = true; return;
   }
   $("composer").hidden = S.view !== "conv";
 
@@ -1502,10 +1601,10 @@ function render() {
       if (S.open.kind === "ch") menuChannel(e, S.open.id);
       else { const c = S.contacts.find((x) => hex(x.publicKey, 6) === S.open.id); if (c) menuContact(e, c); } };
     const po = S.prevOpen && keyOf(S.prevOpen) !== k ? S.prevOpen : null;
-    m.querySelector(".convhead").insertAdjacentHTML("beforeend", (po ? `<button class="hb" id="swap" title="Torna a: ${esc(convTitle(po))}">⇄</button>` : "") +
+    m.querySelector(".convhead").insertAdjacentHTML("beforeend", (po ? `<button class="hb" id="swap" title="Torna a: ${esc(convTitle(po))}">⇄</button>` : `<button class="hb ph" id="swap" disabled tabindex="-1">⇄</button>`) +
       (WIDE.matches ? `<button class="hb ${splitOn() ? "on" : ""}" id="splitb" title="${splitOn() ? "Tanca la meitat dreta" : "Divideix: una altra conversa a la dreta"}">◫</button>` : "") +
-      `<button class="more" id="more">⋮</button>` + (splitOn() ? `<button class="hb" id="closel" title="Tanca aquesta conversa">✕</button>` : ""));
-    if ($("closel")) $("closel").onclick = () => go(S.open.kind === "ch" ? "canals" : "directes");
+      `<button class="more" id="more">⋮</button>` + (splitOn() ? `<button class="hb" id="closel" title="Tanca aquesta conversa">✕</button>` : WIDE.matches ? `<button class="hb ph" id="closel" disabled tabindex="-1">✕</button>` : ""));
+    if ($("closel") && splitOn()) $("closel").onclick = () => go(S.open.kind === "ch" ? "canals" : "directes");
     if (po) $("swap").onclick = $("subswap").onclick = () => go("conv", po, true);
     if ($("splitb")) $("splitb").onclick = (e) => { if (splitOn()) { S.split = null; save("mcb_split", null); render(); } else pickSplit(e); };
     $("more").onclick = (e) => { const r = e.target.getBoundingClientRect(); const ev = { clientX: r.right - 220, clientY: r.bottom + 4 };
@@ -1571,7 +1670,8 @@ function render() {
       <div class="kv"><span>Bateria</span><b>${v != null ? pctTxt(v) + " · " + v.toFixed(2) + " V" : "—"}</b></div>
       <div class="kv"><span>Ràdio</span><b>${s ? (s.radioFreq / 1000).toFixed(3) + " MHz · BW " + (s.radioBw / 1000) + " kHz · SF" + s.radioSf + " · CR 4/" + s.radioCr : "—"}</b></div>
       <div class="kv"><span>Potència</span><b>${s ? s.txPower + " dBm" : "—"}</b></div>
-      <div class="kv"><span>Contactes</span><b>${S.contacts.length}</b></div></div>
+      <div class="kv"><span>Contactes</span><b>${S.contacts.length}${S.recycled ? ` <small class="dim">· ${S.recycled} reciclats (llista plena)</small>` : ""}</b></div>
+      <div class="kv"><span>Últim advert propi</span><b>${s && advLast[selfKey()] ? ((x) => (x === "ara" ? "ara mateix" : "fa " + x))(ago(Math.floor(advLast[selfKey()] / 1000))) : "—"}${advMode() === "off" ? "" : " · auto " + ADV_OPTS[advMode()].toLowerCase()}</b></div></div>
       <div class="btns">
         <button id="b-batt" ${S.connected ? "" : "disabled"}>🔋 Actualitza bateria</button>
         <button id="b-adv0" ${S.connected ? "" : "disabled"}>📣 Advert (zero hop)</button>
@@ -1595,27 +1695,36 @@ function render() {
       <div class="card"><b>🧩 Altres</b>
         <label class="chk"><input type="checkbox" id="o-tabw" ${load("mcb_tabwarn", true) ? "checked" : ""}> Avisa si hi ha una altra pestanya del MCbutxaca oberta</label>
         <label class="chk">Si la connexió cau sola, reintenta durant <select id="o-recw">${[2, 5, 10, 30, 60].map((v) => `<option value="${v}" ${load("mcb_recwin", 10) === v ? "selected" : ""}>${v} min</option>`).join("")}</select></label>
+        <label class="chk">📣 Advert automàtic del node <select id="o-adv">${Object.entries(ADV_OPTS).map(([k, t]) => `<option value="${k}" ${advMode() === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        <small class="dim">Només mentre l'app està connectada al node: s'envia en connectar si ja ha passat l'interval. L'hora de l'últim es comparteix entre els aparells sincronitzats, i els adverts fets a mà també compten.</small>
         <div class="btns"><button id="b-ver">🆕 Comprova si hi ha versió nova</button><button id="b-ik">🔑 Clau d'imgbb (fotos)${load("mcb_imgbb", "") ? " ✓" : ""}</button></div></div>
+      ${tipsHtml()}
       <p class="dim small">La configuració del node (ràdio, nom, claus, WiFi…) es fa amb l'app oficial de MeshCore.</p>
       <p class="dim small center">MCbutxaca v${VERSION}</p>`;
     $("b-batt").onclick = async () => { await refreshBattery(); render(); toast("Bateria actualitzada"); };
-    $("b-adv0").onclick = async () => { try { await S.conn.sendZeroHopAdvert(); toast("Advert enviat (zero hop)"); } catch (e) { toast("Error", true); } };
-    $("b-adv1").onclick = async () => { try { await S.conn.sendFloodAdvert(); toast("Advert inundat enviat"); } catch (e) { toast("Error", true); } };
+    $("b-adv0").onclick = async () => { try { await sendAdvert(false); render(); } catch (e) { toast("Error", true); } };
+    $("b-adv1").onclick = async () => { try { await sendAdvert(true); render(); } catch (e) { toast("Error", true); } };
     $("b-ref").onclick = async () => { await refreshAll(); render(); toast("Actualitzat"); };
     $("b-exp").onclick = exportCfg; $("b-imp").onclick = importCfg;
     if (sc) {
       $("b-sync").onclick = () => doSync("manual"); $("b-surl").onclick = addSyncUrl;
       $("b-sforget").onclick = () => { if (confirm("Oblidar l'emparellament amb el PC? Els missatges d'aquest aparell no s'esborren.")) { ["mcb_sync", "mcb_sync_ok", "mcb_sync_last"].forEach((k) => localStorage.removeItem(k)); render(); } };
     }
-    wireBattCard();
+    wireBattCard(); wireTips(m);
     $("o-wake").onchange = (e) => { save("mcb_wake", e.target.checked); applyWake(); };
     $("o-alive").onchange = (e) => { save("mcb_alive", e.target.checked); applyAlive(); };
     $("o-tabw").onchange = (e) => save("mcb_tabwarn", e.target.checked);
     $("o-recw").onchange = (e) => save("mcb_recwin", +e.target.value);
+    $("o-adv").onchange = (e) => { save("mcb_advauto", e.target.value); syncSoon(); render(); setTimeout(advCheck, 500); };
     $("b-ver").onclick = () => checkVersion(true);
     $("b-ik").onclick = () => imgbbKeyDlg(() => render());
     $("b-clear").onclick = () => { if (confirm("Esborrar tots els missatges desats en aquest dispositiu?")) { S.msgs = {}; S.unread = {}; persist(); render(); } };
     ["b-batt", "b-adv0", "b-adv1", "b-ref"].forEach((id) => ($(id).disabled = !S.connected));
+  }
+  if (WIDE.matches && LISTV.includes(S.view) && (S.listFrom || S.pickRight?.ret)) {
+    const to = S.pickRight ? S.pickRight.ret : S.listFrom;
+    m.insertAdjacentHTML("afterbegin", `<div class="lclose"><small class="dim">Torna a ${esc(convTitle(to))} · Esc</small><button class="hb" id="lclose" title="Tanca i torna a la conversa">✕</button></div>`);
+    $("lclose").onclick = () => backToConv();
   }
   if (!S._jumpTop) m.scrollTop = prevTop; S._jumpTop = false;
 }
@@ -1695,12 +1804,12 @@ function renderPane2(fromCons) {
   const on = splitOn(); p.hidden = !on; document.body.classList.toggle("split", on);
   if (!on) return;
   const l = $("p2list"), ps = S.prevSplit && keyOf(S.prevSplit) !== keyOf(S.split) ? S.prevSplit : null;
-  $("p2swap").hidden = !ps; if (ps) $("p2swap").title = "Torna a: " + convTitle(ps);
+  $("p2swap").classList.toggle("ph", !ps); $("p2swap").disabled = !ps; if (ps) $("p2swap").title = "Torna a: " + convTitle(ps);
   const un2 = ps ? S.unread[keyOf(ps)] || 0 : 0;
   $("p2sub").innerHTML = ps ? esc(convTitle(ps)) + (un2 ? ` <span class="ub">${un2}</span>` : "") : ""; $("p2sub").hidden = !ps;
   $("p2title").textContent = convTitle(S.split);
   if (S.split.kind === "cons") {
-    p.querySelector(".p2comp").hidden = true; $("p2pick").hidden = true; $("p2more").hidden = true;
+    p.querySelector(".p2comp").hidden = true; ["p2pick", "p2more"].forEach((i) => { $(i).classList.add("ph"); $(i).disabled = true; });
     if (!fromCons && l.dataset.cons !== S.split.id) {
       const c = S.contacts.find((x) => hex(x.publicKey, 6) === S.split.id);
       if (c && S.connected) openConsole(c); else { S.split = null; renderPane2(); }
@@ -1708,7 +1817,7 @@ function renderPane2(fromCons) {
     return;
   }
   if (l.dataset.cons) { delete l.dataset.cons; l.classList.remove("cons"); l.innerHTML = ""; }
-  p.querySelector(".p2comp").hidden = false; $("p2pick").hidden = false; $("p2more").hidden = false;
+  p.querySelector(".p2comp").hidden = false; ["p2pick", "p2more"].forEach((i) => { $(i).classList.remove("ph"); $(i).disabled = false; });
   const k = keyOf(S.split), arr = S.msgs[k] || [];
   const near = l.scrollHeight - l.scrollTop - l.clientHeight < 80, prev = l.scrollTop;
   l.innerHTML = `<div class="p2msgs">${arr.length ? arr.map((x, i) => daySep(arr[i - 1], x) + msgHtml(x, i)).join("") : `<p class="dim center">Encara no hi ha missatges.</p>`}</div>`;
@@ -1745,6 +1854,7 @@ window.addEventListener("DOMContentLoaded", () => {
   setInterval(() => { if (document.visibilityState === "visible") autoSync("timer"); }, 180000);
   setInterval(() => { if (S.connected) presence(true); }, 60000);
   setInterval(wakeCheck, 15000);
+  setInterval(advCheck, 60000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") wakeCheck(); });
   window.addEventListener("pagehide", () => { if (S.connected) { const c = syncCfg(); if (c?.last) try { fetch(c.last + "/presencia", { method: "POST", keepalive: true, headers: { "X-Token": c.token, "Content-Type": "application/json" }, body: JSON.stringify({ id: DEVID, nom: devNom(), node: S.device?.name || "", on: false }), targetAddressSpace: tas(c.last) }); } catch (e) {} } });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { autoSync("visible"); setTimeout(waitLoop, 3000); } });
@@ -1793,11 +1903,11 @@ window.addEventListener("DOMContentLoaded", () => {
     if (e.key === "Escape") {
       const busy = !$("modal").hidden || !$("ctx").hidden;
       closeMenu(); $("modal").hidden = true;
-      if (!busy && ["canals", "directes", "sales", "repetidors"].includes(S.view)) {
+      if (!busy && LISTV.includes(S.view)) {
         const a = document.activeElement;
         if (a && a.classList?.contains("search") && a.value) { a.value = ""; a.dispatchEvent(new Event("input", { bubbles: true })); return; }   // primer Esc: esborra la cerca
-        if (S.pickRight) endPick(true);
-        else if (S.listFrom) { const lf = S.listFrom; S.listFrom = null; go("conv", lf, true); }
+        if (a && a.tagName === "SELECT") return;
+        backToConv();
       }
     }
     const q = $("q") || $("qr") || $("qc") || $("qs") || $("qm");

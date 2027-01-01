@@ -1,6 +1,6 @@
 <!doctype html>
 <!-- MCbutxaca v2.16 -->
-<html lang="ca" data-version="2.23.1">
+<html lang="ca" data-version="2.24">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
@@ -107,7 +107,7 @@ h3.hits{font-size:14px;margin:18px 0 6px;color:var(--dim)}
 .p2comp{display:flex;gap:8px;padding:8px 12px;background:var(--bg2);border-top:1px solid var(--line);align-items:center}
 #msgin2{flex:1;padding:10px 12px;border-radius:20px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:inherit;min-width:0}
 #count2{font-size:11px;color:var(--dim);width:44px;text-align:right}#send2{border-radius:20px;background:var(--acc);color:#fff;border:0}
-.hb{padding:4px 10px;font-size:16px}.hb.on{background:var(--acc);color:#fff}
+.hb{padding:4px 10px;font-size:16px}.hb.ph{visibility:hidden;pointer-events:none}.advp{display:flex;flex-direction:column;gap:4px;margin:4px 0 6px;padding:6px;border:1px solid var(--line);border-radius:8px}.advg{display:flex;flex-wrap:wrap;gap:4px;align-items:center}.advt{font-size:12px;color:var(--dim);min-width:92px}.advg.dang{border-top:1px dashed var(--r);padding-top:4px}.qb.on{background:var(--acc);color:#fff}.tip{border-color:var(--y)}.flagrow{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px}.flagrow code{font-size:12px;overflow-wrap:anywhere}.lclose{position:sticky;top:0;z-index:5;display:flex;justify-content:flex-end;align-items:center;gap:10px;padding:4px 6px;margin:-4px 0 4px;background:var(--bg)}.hb.on{background:var(--acc);color:#fff}
 .qb.on{background:var(--acc);color:#fff;border-color:var(--acc)}
 .bchart{width:100%;height:200px;display:block;margin:6px 0}.bchart text{fill:var(--dim);font-size:11px}
 .bchart .grid{stroke:var(--line);stroke-width:1}.bchart .low{stroke:var(--r);stroke-dasharray:4 4}.bchart .day{stroke:var(--line);stroke-dasharray:2 4}
@@ -143,7 +143,7 @@ body.split.focL #col1,body.split.focL #col1 .convhead,body.split.focL #col1 .sti
   <button id="send">Envia</button>
 </div></div>
 <aside id="pane2" hidden>
-  <div class="p2head"><div class="ttlbox"><b id="p2title"></b><small class="sub" id="p2sub" hidden></small></div><button class="hb" id="p2swap" title="Conversa anterior de la dreta" hidden>⇄</button><button class="hb" id="p2pick" title="Canvia de conversa">⇅</button><button class="hb" id="p2more" title="Opcions">⋮</button><button class="hb" id="p2close" title="Tanca aquesta meitat">✕</button></div>
+  <div class="p2head"><div class="ttlbox"><b id="p2title"></b><small class="sub" id="p2sub" hidden></small></div><button class="hb ph" id="p2swap" title="Conversa anterior de la dreta" disabled>⇄</button><button class="hb" id="p2pick" title="Canvia de conversa">⇅</button><button class="hb" id="p2more" title="Opcions">⋮</button><button class="hb" id="p2close" title="Tanca aquesta meitat">✕</button></div>
   <div id="p2list"></div>
   <div class="p2comp"><button id="att2" class="att" title="Enganxa · Imatge">📎</button><input id="msgin2" maxlength="200" placeholder="Escriu aquí (conversa de la dreta)…" autocomplete="off" enterkeyhint="send"><span id="count2"></span><button id="send2">Envia</button></div>
 </aside></div>
