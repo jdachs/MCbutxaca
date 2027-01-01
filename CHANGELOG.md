@@ -2,6 +2,11 @@
 
 Totes les versions, fins a la 2.23.1, són de desembre del 2026.
 
+## v2.24.2 (gener del 2027)
+- 🔌 **Connexió automàtica refeta com la del botó Connecta:** en obrir l'app i en reconnectar, primer escolta si el node s'anuncia (és lliure i a l'abast) i només llavors hi connecta. Abans connectava a cegues i, si el node encara estava agafat (per exemple, just després de tancar la pestanya que el tenia), es quedava en bucle.
+- Si en obrir l'app el node no s'anuncia, no insisteix: queda a «Desconnectat» i avisa.
+- 👆 **Els botons responen:** mà en passar-hi per sobre, s'il·luminen, es nota el clic, i els que fan una acció (advert, bateria, dreceres de la consola…) queden marcats amb una vora que parpelleja fins que acaben o arriba la resposta.
+
 ## v2.24.1 (gener del 2027)
 - 🔌 **Corregit: el node quedava "agafat" i ningú s'hi podia connectar.** Quan la connexió no es podia refer, cada reintent deixava un intent de connexió penjat al Chrome. Si un d'aquests acabava tard, tenia el node ocupat: el node deixava d'anunciar-se i ni el PC, ni el mòbil, ni l'app oficial el trobaven fins que es tancava el Chrome. Ara cada reintent cancel·la l'anterior i mai n'hi ha dos alhora.
 - El botó **«Connectant… ✕»** ara es pot prémer per **aturar** els reintents.

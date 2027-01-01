@@ -1,6 +1,6 @@
 {
-  "version": "2.24.1",
-  "date": "2027-01-01",
-  "notes": "Corregit: el node quedava agafat pel Chrome i no es podia connectar (ni des d'altres aparells). «Connectant… ✕» atura els reintents.",
+  "version": "2.24.2",
+  "date": "2027-01-02",
+  "notes": "Connexió automàtica com la del botó Connecta: només connecta quan el node s'anuncia. S'acaba el bucle de «Reconnectant…».",
   "zip": "https://github.com/jdachs/MCbutxaca/archive/refs/heads/main.zip"
 }

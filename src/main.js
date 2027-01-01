@@ -7,7 +7,7 @@ import Packet from "@liamcottle/meshcore.js/src/packet.js";
 import { ecb } from "@noble/ciphers/aes";
 import { sha256 } from "@noble/hashes/sha256";
 
-const VERSION = "2.24.1";
+const VERSION = "2.24.2";
 const $ = (id) => document.getElementById(id);
 const hex = (b, n) => Array.from(b.slice(0, n ?? b.length)).map((x) => x.toString(16).padStart(2, "0")).join("");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -552,7 +552,10 @@ function wire(conn) {
   });
   conn.on("disconnected", () => {
     if (S.conn !== conn) return;
-    S.connected = false; setStatus("Desconnectat"); render();
+    const was = S.connected;
+    S.connected = false;
+    if (!was) return;            // un intent que no ha arribat a connectar: el bucle ja té el seu temporitzador
+    setStatus("Desconnectat"); render();
     if (S.manualDisc) return;
     toast("S'ha perdut la connexió. Reconnectant…", true);
     autoReconnect();
@@ -577,6 +580,16 @@ function onContactsFull() { if (S._fullWarned) return; S._fullWarned = true; toa
 { const cl = console.log; console.log = (...a) => { if (typeof a[0] === "string" && /^unhandled frame: code=(143|144)$/.test(a[0])) return; cl(...a); }; }
 
 let recT = null;
+// intent automàtic com el del botó Connecta: primer escolta si el node s'anuncia (és lliure i a l'abast) i només llavors connecta.
+// Connectar a cegues a un node que encara no s'anuncia (p. ex. just després de tancar la pestanya que el tenia) es queda penjat.
+async function autoAttempt(d) {
+  const seen = await scanKnown([d], 6000);            // null: el navegador no sap escoltar adverts
+  if (S.connected || S.manualDisc) return false;
+  if (seen && !seen.length) return false;             // no s'anuncia: ocupat o fora d'abast, no hi connectem
+  abandonConn();
+  try { wire(new WebBleConnection(d)); } catch (e) {}
+  return true;
+}
 // només si la connexió ha caigut sola: reintents durant una finestra de temps (Node → 🧩 Altres), cada cop més espaiats
 const REC_GAP = [1500, 4000, 10000, 20000, 30000, 45000, 60000];
 function autoReconnect(n = 0) {
@@ -588,9 +601,9 @@ function autoReconnect(n = 0) {
   setStatus("Reconnectant… (" + (n + 1) + ")");
   recT = setTimeout(async () => {
     if (S.connected || S.manualDisc) return;
-    abandonConn();   // mai dos intents alhora
-    try { wire(new WebBleConnection(S.device)); } catch (e) {}
-    recT = setTimeout(() => { if (!S.connected) autoReconnect(n + 1); }, 8000);
+    const tried = await autoAttempt(S.device);         // mai dos intents alhora (autoAttempt abandona l'anterior)
+    if (S.connected || S.manualDisc) return;
+    recT = setTimeout(() => { if (!S.connected) autoReconnect(n + 1); }, tried ? 20000 : 500);
   }, REC_GAP[Math.min(n, REC_GAP.length - 1)]);
 }
 // en despertar el PC (hivernació/suspensió): comprova si la connexió encara respon i, si no, en fa una de nova
@@ -764,8 +777,9 @@ function consBox(c, k, virt) {
   return l;
 }
 function closeConsPane() { const p = S.prevSplit; S.split = p && p.kind !== "cons" ? p : null; S.prevSplit = null; save("mcb_split", S.split); render(); }
+function consRunOff() { CONS.runEl?.classList.remove("run"); CONS.runEl = null; }
 function consoleRecv(k, text, snr) {
-  clearTimeout(CONS.wait); CONS.wait = null; CONS.miss[k] = 0;
+  clearTimeout(CONS.wait); CONS.wait = null; CONS.miss[k] = 0; consRunOff();
   consLine(k, "rx", addPct(String(text || "")) + (snr != null ? `   [SNR ${snr} dB]` : ""));
   if (CONS.k !== k) toast("Resposta de consola de " + (contactByPrefix(hexToBytes(k))?.advName || k));
 }
@@ -861,7 +875,7 @@ function openConsole(c) {
       await S.conn.sendTextMessage(c.publicKey, cmd, virt ? 0 : 1);
       clearTimeout(CONS.wait);
       CONS.wait = setTimeout(() => {
-        CONS.wait = null; consLine(k, "err", "(sense resposta en 20 s; potser no ha arribat, torna-ho a provar)");
+        CONS.wait = null; consRunOff(); consLine(k, "err", "(sense resposta en 20 s; potser no ha arribat, torna-ho a provar)");
         CONS.miss[k] = (CONS.miss[k] || 0) + 1;
         if (!virt && CONS.miss[k] >= 2 && !(CONS.log[k] || []).some((x) => x.cls === "relog")) consLine(k, "relog", "");
       }, 20000);
@@ -869,7 +883,7 @@ function openConsole(c) {
     } catch (x) { consLine(k, "err", "Error enviant la comanda"); }
   };
   const sendSeq = (seq) => { const l = seq.split("|"); l.forEach((cmd, i) => setTimeout(() => send(cmd), i * (l.length > 4 ? 2500 : 3000))); };
-  box.querySelectorAll("[data-cmd]").forEach((b) => (b.onclick = () => { sendSeq(b.dataset.cmd); inp.focus(); }));
+  box.querySelectorAll("[data-cmd]").forEach((b) => (b.onclick = () => { consRunOff(); b.classList.add("run"); CONS.runEl = b; sendSeq(b.dataset.cmd); inp.focus(); }));
   box.querySelectorAll("[data-xcmd]").forEach((b) => (b.onclick = () => {
     if (!confirm("Mode expert: enviar «" + b.dataset.xcmd + "» a " + c.advName + "?")) return;
     sendSeq(b.dataset.xcmd); inp.focus();
@@ -1716,10 +1730,11 @@ function render() {
       ${tipsHtml()}
       <p class="dim small">La configuració del node (ràdio, nom, claus, WiFi…) es fa amb l'app oficial de MeshCore.</p>
       <p class="dim small center">MCbutxaca v${VERSION}</p>`;
-    $("b-batt").onclick = async () => { await refreshBattery(); render(); toast("Bateria actualitzada"); };
-    $("b-adv0").onclick = async () => { try { await sendAdvert(false); render(); } catch (e) { toast("Error", true); } };
-    $("b-adv1").onclick = async () => { try { await sendAdvert(true); render(); } catch (e) { toast("Error", true); } };
-    $("b-ref").onclick = async () => { await refreshAll(); render(); toast("Actualitzat"); };
+    const run = (id, fn) => ($(id).onclick = async () => { const b = $(id); b.classList.add("run"); b.disabled = true; try { await fn(); } catch (e) { toast("Error", true); } render(); });
+    run("b-batt", async () => { await refreshBattery(); toast("Bateria actualitzada"); });
+    run("b-adv0", () => sendAdvert(false));
+    run("b-adv1", () => sendAdvert(true));
+    run("b-ref", async () => { await refreshAll(); toast("Actualitzat"); });
     $("b-exp").onclick = exportCfg; $("b-imp").onclick = importCfg;
     if (sc) {
       $("b-sync").onclick = () => doSync("manual"); $("b-surl").onclick = addSyncUrl;
@@ -1944,9 +1959,11 @@ window.addEventListener("DOMContentLoaded", () => {
       if (!want || !navigator.bluetooth?.getDevices) return;
       const d = (await navigator.bluetooth.getDevices()).find((x) => x.name === want);
       if (!d || S.connected) return;
-      S.device = d; S.manualDisc = false; setStatus("Reconnectant…");
-      abandonConn(); wire(new WebBleConnection(d));
-      setTimeout(() => { if (!S.connected && !recT) { abandonConn(); setStatus("Desconnectat"); render(); } }, 12000);
+      S.device = d; S.manualDisc = false; setStatus("Connectant a " + d.name + "…");
+      const tried = await autoAttempt(d);
+      if (S.connected || S.manualDisc) return;
+      if (!tried) { setStatus("Desconnectat"); render(); toast(d.name + " no s'anuncia: és fora d'abast o el té un altre aparell. Toca Connecta quan vulguis.", false, 6000); return; }
+      setTimeout(() => { if (!S.connected && !S.manualDisc && !recT) { abandonConn(); setStatus("Desconnectat"); render(); } }, 20000);
     } catch (e) {}
   })();
 
